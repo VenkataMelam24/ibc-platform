@@ -51,10 +51,12 @@ class FakeClaude:
     def __init__(self, steps):
         self.steps = list(steps)
         self.calls = []
+        self.requests = []
         self.beta = SimpleNamespace(messages=SimpleNamespace(create=self.create))
 
     def create(self, **kwargs):
         self.calls.append(json.loads(json.dumps(kwargs["messages"], default=str)))
+        self.requests.append(json.loads(json.dumps(kwargs, default=str)))
         stop, content = self.steps.pop(0)(kwargs["messages"])
         return SimpleNamespace(stop_reason=stop, to_dict=lambda: {"content": content})
 
@@ -197,7 +199,8 @@ class AlexaTests(unittest.TestCase):
         with patch.object(brain, "_client", return_value=fake):
             out = alexa_api.handle_alexa(alexa_request(intent="AMAZON.YesIntent"))
         self.assertEqual(speech(out), "Done.")
-        self.assertEqual(fake.calls[0][-1]["content"], "yes")
+        users = [m for m in fake.calls[0] if m["role"] == "user"]
+        self.assertEqual(users[-1]["content"], "yes")
         out = alexa_api.handle_alexa(alexa_request(intent="AMAZON.StopIntent"))
         self.assertTrue(out["response"]["shouldEndSession"])
 
@@ -251,3 +254,33 @@ class AlexaVerifyTests(unittest.TestCase):
         ):
             with self.assertRaises(AlexaRequestInvalid, msg=bad):
                 _check_cert_url(bad)
+
+
+class AlexaBrainHistoryTests(unittest.TestCase):
+    def test_history_stays_append_only_across_turns(self) -> None:
+        """Claude's thinking blocks are bound to the system prompt and earlier messages: a later turn
+        must resend them unchanged (a changed system prompt made the second question fail with 400)."""
+        from datetime import datetime as real_datetime
+
+        user = SimpleNamespace(full_name="Test Manager", role=SimpleNamespace(value="BRANCH_MANAGER"))
+        fake = FakeClaude([say("One branch."), say("Five users.")])
+        with patch.object(brain, "datetime") as clock:
+            clock.now.return_value = real_datetime(2026, 12, 12, 17, 16)
+            _, history = brain.run_turn(user, [], "how many branches", client=fake)
+            clock.now.return_value = real_datetime(2026, 12, 12, 17, 17)
+            _, history = brain.run_turn(user, history, "how many users", client=fake)
+        first, second = fake.requests
+        self.assertEqual(first["system"], second["system"])
+        self.assertNotIn("Now:", first["system"])
+        # The second request starts with exactly what the first sent plus Claude's answer.
+        self.assertEqual(second["messages"][: len(first["messages"]) + 1], [*first["messages"], {"role": "assistant", "content": [{"type": "text", "text": "One branch."}]}])
+        self.assertEqual([m["role"] for m in second["messages"]], ["user", "system", "assistant", "user", "system"])
+        self.assertIn("17:17", second["messages"][-1]["content"])
+        self.assertEqual(second["thinking"]["block_binding"]["prefix_mismatch_behavior"], "drop_block")
+        self.assertIn("thinking-binding-controls-2026-08-01", second["betas"])
+
+    def test_unanswered_time_message_is_not_left_before_a_user_turn(self) -> None:
+        history = [{"role": "user", "content": "hi"}, {"role": "system", "content": "Now: x."}]
+        brain._add_user_text(history, "again")
+        self.assertEqual([m["role"] for m in history], ["user"])
+        self.assertEqual(history[0]["content"], [{"type": "text", "text": "hi"}, {"type": "text", "text": "again"}])

@@ -6,6 +6,7 @@ ask a question ("How many kilos?"), or call tools. The conversation is stored pe
 a follow-up like "five" makes sense.
 """
 
+import logging
 import time
 from datetime import datetime
 from typing import Any
@@ -17,6 +18,8 @@ from mcp.server.fastmcp.exceptions import ToolError
 from app.core.config import settings
 from app.mcp_server import ALEXA_TOOLS, _current_user_id, alexa_mcp
 from app.models.user import User
+
+log = logging.getLogger(__name__)
 
 MAX_TOOL_ROUNDS = 6
 TIME_BUDGET_SECONDS = 7.0  # Alexa gives up after about 8 seconds
@@ -85,6 +88,10 @@ def _speech(content: list[dict[str, Any]]) -> str:
 
 
 def _add_user_text(messages: list[dict[str, Any]], text: str) -> None:
+    # A turn that failed before Claude answered can leave its "Now:" system message last; it was
+    # never answered, so drop it (a system message must be last or followed by Claude's turn).
+    while messages and messages[-1]["role"] == "system":
+        messages.pop()
     # After a timed-out turn the history can end with tool results (a user message); add to it.
     if messages and messages[-1]["role"] == "user":
         content = messages[-1]["content"]
@@ -101,8 +108,13 @@ def run_turn(user: User, messages: list[dict[str, Any]], heard: str, client: Any
     messages = list(messages)
     _add_user_text(messages, heard)
     role = user.role.value if hasattr(user.role, "value") else str(user.role)
+    # The top-level system prompt must stay byte-identical for the whole conversation: Claude's
+    # thinking blocks are bound to it, and a changed system prompt makes the API reject the replayed
+    # history (400). So the time goes in a mid-conversation system message after each user turn,
+    # which stays in the history (append-only).
+    system = f"{SYSTEM_PROMPT}\n\nSigned in: {user.full_name} ({role})."
     now = datetime.now(ZoneInfo(settings.APP_TIMEZONE)).strftime("%A %d %B %Y, %H:%M")
-    system = f"{SYSTEM_PROMPT}\n\nSigned in: {user.full_name} ({role}). Now: {now}."
+    messages.append({"role": "system", "content": f"Now: {now}."})
     started = time.monotonic()
 
     for _ in range(MAX_TOOL_ROUNDS):
@@ -116,12 +128,17 @@ def run_turn(user: User, messages: list[dict[str, Any]], heard: str, client: Any
                 tools=tool_definitions(),
                 messages=messages,
                 output_config={"effort": settings.ALEXA_EFFORT},
-                betas=["server-side-fallback-2026-07-01"],
+                # If the stored history ever no longer matches (an older conversation, a model
+                # switch), drop the stale thinking blocks instead of failing the turn.
+                thinking={"type": "adaptive", "block_binding": {"prefix_mismatch_behavior": "drop_block"}},
+                betas=["server-side-fallback-2026-07-01", "thinking-binding-controls-2026-08-01"],
                 fallbacks="default",
             )
         except anthropic.APITimeoutError:
+            log.warning("Claude timed out on an Alexa turn")
             return "Sorry, that is taking too long. Please say it again.", messages
-        except anthropic.APIError:
+        except anthropic.APIError as exc:
+            log.warning("Claude API error on an Alexa turn: %s", exc)
             return "Sorry, I can't reach the brain right now. Please try again or use the app.", messages
 
         content = response.to_dict()["content"]
