@@ -2709,6 +2709,16 @@ def validate_branch_vendor_invoice(
     invoice = _get_warehouse_vendor_invoice_or_404(db, invoice_id)
     if str(invoice.purchase_order.branch_id) != str(branch_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invoice not found for this branch.")
+    if not invoice.lines:
+        reason = (invoice.validation_summary or {}).get("error")
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "No items could be read from this invoice"
+                + (f" ({reason})" if reason else "")
+                + ". Upload a clearer photo or PDF of the full invoice."
+            ),
+        )
     if payload.mark_review:
         invoice.status = WarehouseVendorInvoiceStatus.MANUAL_REVIEW.value
     elif _invoice_has_unresolved_mismatches(invoice):
@@ -3175,6 +3185,16 @@ def validate_warehouse_vendor_invoice(
 ) -> WarehouseVendorInvoiceRead:
     _require_admin(actor_user)
     invoice = _get_warehouse_vendor_invoice_or_404(db, invoice_id)
+    if not invoice.lines:
+        reason = (invoice.validation_summary or {}).get("error")
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "No items could be read from this invoice"
+                + (f" ({reason})" if reason else "")
+                + ". Upload a clearer photo or PDF of the full invoice."
+            ),
+        )
     if payload.mark_review:
         invoice.status = WarehouseVendorInvoiceStatus.MANUAL_REVIEW.value
     elif _invoice_has_unresolved_mismatches(invoice):
@@ -8546,7 +8566,8 @@ def _parse_ocrspace_invoice_payload(payload: object) -> dict:
             "OCR.space read the document text but no invoice product rows could be identified."
         )
 
-    tax_breakdown = (
+    label_block_tax = _apply_invoice_label_blocks(raw_text, parsed)
+    tax_breakdown = label_block_tax or (
         _extract_invoice_tax_breakdown_from_markdown_tables(raw_text)
         or _extract_invoice_tax_breakdown_from_text(
             raw_text,
@@ -8571,6 +8592,94 @@ def _parse_ocrspace_invoice_payload(payload: object) -> dict:
     parsed["ocr_exit_code"] = payload.get("OCRExitCode")
     parsed["processing_time_ms"] = payload.get("ProcessingTimeInMilliseconds")
     return parsed
+
+
+_LABEL_INVOICE_NUMBER = re.compile(
+    r"rechnungs?(?:-|\s)?(?:nr|nummer)|invoice\s*(?:no|nr|number|#)|beleg(?:-|\s)?nr", re.IGNORECASE
+)
+_LABEL_INVOICE_DATE = re.compile(r"rechnungsdatum|invoice\s*date|^datum\b|(?:^|/\s*)date\b", re.IGNORECASE)
+_LABEL_NET = re.compile(r"netto|net\s*amount|zwischensumme|subtotal|sub-total", re.IGNORECASE)
+_LABEL_TAX = re.compile(r"mwst|ust\b|umsatzsteuer|\bvat\b|\btax\b", re.IGNORECASE)
+_LABEL_GROSS = re.compile(r"rechnungsbetrag|gesamtbetrag|endbetrag|amount\s*due|^total|/\s*total|brutto", re.IGNORECASE)
+_RATE = re.compile(r"(\d{1,2}(?:[.,]\d{1,2})?)\s*%")
+
+
+def _invoice_text_blocks(raw_text: str) -> list[list[str]]:
+    blocks: list[list[str]] = []
+    current: list[str] = []
+    for line in raw_text.splitlines():
+        cleaned = line.strip().strip("*").strip()
+        if not cleaned:
+            if current:
+                blocks.append(current)
+                current = []
+            continue
+        current.append(cleaned)
+    if current:
+        blocks.append(current)
+    return blocks
+
+
+def _apply_invoice_label_blocks(raw_text: str, parsed: dict) -> list[dict] | None:
+    """OCR often prints a column of labels and then the column of their values as two blocks
+    ("Invoice No. / Date / ..." then "RE-2026-01207 / 12.12.2026 / ..."). Pair them line by line
+    to fill the invoice number, date, net, VAT and total. Returns a tax breakdown when the net,
+    VAT and total were found this way (it replaces a guess made from the raw numbers)."""
+    blocks = _invoice_text_blocks(raw_text)
+    found: dict[str, str] = {}
+    rate: Decimal | None = None
+    for labels, values in zip(blocks, blocks[1:]):
+        if len(labels) != len(values) or len(labels) < 2:
+            continue
+        label_hits = sum(
+            1 for label in labels
+            if any(p.search(label) for p in (_LABEL_INVOICE_NUMBER, _LABEL_INVOICE_DATE, _LABEL_NET, _LABEL_TAX, _LABEL_GROSS))
+        )
+        if label_hits < 2:
+            continue
+        for label, value in zip(labels, values):
+            if _LABEL_INVOICE_NUMBER.search(label) and re.search(r"\d", value) and "invoice_number" not in found:
+                found["invoice_number"] = value.split()[0]
+            elif _LABEL_INVOICE_DATE.search(label) and "invoice_date" not in found:
+                normalized = _normalize_invoice_date_string(value.split()[0])
+                if re.fullmatch(r"\d{4}-\d{2}-\d{2}", normalized):
+                    found["invoice_date"] = normalized
+            elif _LABEL_NET.search(label) and _money(value) is not None:
+                found["net"] = value
+            elif _LABEL_TAX.search(label) and _money(value) is not None:
+                found["tax"] = value
+                rate_match = _RATE.search(label)
+                if rate_match:
+                    rate = Decimal(rate_match.group(1).replace(",", "."))
+            elif _LABEL_GROSS.search(label) and _money(value) is not None:
+                found["gross"] = value
+    current_number = str(parsed.get("invoice_number") or "")
+    if found.get("invoice_number") and (not re.search(r"\d", current_number) or len(current_number) < 4):
+        parsed["invoice_number"] = found["invoice_number"]
+    elif current_number and not re.search(r"\d", current_number):
+        parsed["invoice_number"] = None  # a word like "with" picked from running text
+    if found.get("invoice_date") and not parsed.get("invoice_date"):
+        parsed["invoice_date"] = found["invoice_date"]
+    for key in ("vendor_name", "supplier_name"):
+        if isinstance(parsed.get(key), str):
+            parsed[key] = parsed[key].lstrip("#*> ").strip()
+    net, tax = _money(found.get("net")), _money(found.get("tax"))
+    gross = _money(found.get("gross")) or _money(parsed.get("grand_total"))
+    if net is None or tax is None:
+        return None
+    parsed["net_total"] = str(net)
+    parsed["subtotal"] = str(net)
+    parsed["tax_total"] = str(tax)
+    if gross is not None:
+        parsed["grand_total"] = str(gross)
+    return [
+        {
+            "rate": str(rate.quantize(Decimal("0.001"))) if rate is not None else None,
+            "taxable_amount": str(net),
+            "tax_amount": str(tax),
+            "gross_amount": str(gross if gross is not None else net + tax),
+        }
+    ]
 
 
 def _ocrspace_error_message(value: object) -> str:
@@ -10461,6 +10570,10 @@ def _warehouse_vendor_invoice_read(invoice: WarehouseVendorInvoice) -> Warehouse
         raw_text = str(invoice.raw_ocr_json.get("raw_text") or "")
         if raw_text:
             reparsed_financials = _parse_invoice_raw_text(raw_text)
+            # Same label/value pairing as at upload, so the header and totals read the same.
+            label_block_tax = _apply_invoice_label_blocks(raw_text, reparsed_financials)
+            if label_block_tax:
+                reparsed_financials["tax_breakdown"] = label_block_tax
             if not tax_breakdown:
                 tax_breakdown = list(reparsed_financials.get("tax_breakdown") or [])
     derived_subtotal = _sum_invoice_tax_breakdown_field(tax_breakdown, "taxable_amount")

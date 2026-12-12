@@ -1681,7 +1681,13 @@ export function ReceiveDeliveryWizard({
           {invoice && step === 2 ? (
             <div className="space-y-4">
               <InvoiceValidationSummary invoice={invoice} />
-              {validationResolved ? (
+              {!invoice.lines.length ? (
+                <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm font-bold text-red-700" role="alert">
+                  No items could be read from this invoice
+                  {typeof invoice.validation_summary?.error === "string" ? ` (${invoice.validation_summary.error})` : ""}.
+                  Upload a clearer photo or PDF of the full invoice, or contact head office.
+                </div>
+              ) : validationResolved ? (
                 <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm font-extrabold text-emerald-800">
                   Invoice validated successfully. All invoice items match the PO.
                 </div>
@@ -2474,6 +2480,8 @@ function receiveResolutionComplete(
   drafts: Record<string, ReceiveResolutionDraft>,
   totalReviewed: boolean,
 ) {
+  // Nothing read from the invoice is never a match: there is nothing to compare.
+  if (!invoice.lines.length) return false;
   for (const line of invoice.lines) {
     const reasons = line.mismatch_reasons ?? [];
     const draft = drafts[line.id] ?? buildReceiveResolutionDraft(line);

@@ -117,5 +117,52 @@ class OCRSpaceInvoiceTests(unittest.TestCase):
         self.assertEqual([row["tax_amount"] for row in parsed["tax_breakdown"]], ["30.00", "35.00"])
 
 
+    def test_german_invoice_with_label_and_value_blocks(self) -> None:
+        """OCR prints the labels as one block and their values as the next; German amounts use
+        a decimal comma. The invoice number must not be a word from running text ("with")."""
+        from app.services.inventory_service import _parse_ocrspace_invoice_payload
+
+        raw = """# kittu Foods GmbH
+
+Rechnungsnr. / Invoice No.
+Rechnungsdatum / Date
+Lieferdatum / Delivery
+Kundennr. / Customer No.
+Ihre Bestellung / PO
+
+RE-2026-01207
+12.12.2026
+12.12.2026
+K-10442
+BPO-001-20261212204406-6ADFCB
+
+| Pos. | Art.-Nr. | Bezeichnung / Description | Menge / Qty | Einheit | Einzelpreis | MwSt | Gesamt |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| 1 | KF-RI-1001 | ABC Basmati Reis 1kg Beutel | 5 | Beutel | 22,50 € | 7 % | 112,50 € |
+
+Nettobetrag / Net amount
+zzgl. 7 % MwSt / VAT
+
+112,50 €
+7,88 €
+
+Rechnungsbetrag / Total
+**120,38 €**
+
+Payable within 14 days net. Please quote the invoice number with your payment.
+"""
+        parsed = _parse_ocrspace_invoice_payload({"ParsedResults": [{"ParsedText": raw}], "OCRExitCode": 1})
+        self.assertEqual(parsed["invoice_number"], "RE-2026-01207")
+        self.assertEqual(parsed["invoice_date"], "2026-12-12")
+        self.assertEqual(parsed["supplier_name"], "kittu Foods GmbH")
+        self.assertEqual(parsed["subtotal"], "112.50")
+        self.assertEqual(parsed["tax_total"], "7.88")
+        self.assertEqual(parsed["grand_total"], "120.38")
+        [item] = parsed["invoice_items"]
+        self.assertEqual(item["name"], "ABC Basmati Reis 1kg Beutel")
+        self.assertEqual(item["quantity"], "5.000")
+        self.assertEqual(item["unit_price"], "22.50")
+
+
 if __name__ == "__main__":
     unittest.main()
