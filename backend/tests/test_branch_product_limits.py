@@ -15,7 +15,7 @@ from app.models.branch import Branch
 from app.models.inventory import BranchStockLevel, BranchStockLimit, InventoryItem
 from app.models.user import User, UserRole, UserStatus
 from app.models.user_branch_assignment import UserBranchAssignment
-from app.schemas.inventory import WarehouseSetupProductCreate, WarehouseSetupProductUpdate
+from app.schemas.inventory import UpdateCartItemRequest, WarehouseSetupProductCreate, WarehouseSetupProductUpdate
 from app.services import inventory_service
 from tests.test_stock_ledger import _database_available
 
@@ -82,6 +82,15 @@ class BranchProductLimitTests(unittest.TestCase):
         self.assertIsNotNone(result.cart)
         line = next(i for i in result.cart.items if i.item_id == item.id)
         self.assertEqual(line.suggested_units, 3)  # up to max 4 kg from 1 kg = 3 bags of 1 kg
+
+        # The manager sets it to 0 packs (removes it), then presses Regenerate: it is still
+        # needed, so it comes back (it used to stay removed for good: "No replenishment needed").
+        inventory_service.update_replenishment_cart_item(self.db, self.manager, line.id, UpdateCartItemRequest(manager_units=0))
+        again = inventory_service.generate_replenishment_cart_for_branch(self.db, self.manager, self.branch.id)
+        self.assertIsNotNone(again.cart)
+        back = next(i for i in again.cart.items if i.item_id == item.id)
+        self.assertFalse(back.is_removed)
+        self.assertEqual(back.suggested_units, 3)
 
     def test_editing_the_product_updates_the_branch_item(self) -> None:
         product = inventory_service.create_warehouse_setup_product(self.db, self.manager, WarehouseSetupProductCreate(

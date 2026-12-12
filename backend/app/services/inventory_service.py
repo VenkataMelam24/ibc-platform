@@ -6350,7 +6350,8 @@ def generate_replenishment_cart_for_branch(
     has_stock_levels = db.scalar(
         select(BranchStockLevel.id).where(BranchStockLevel.branch_id == branch_id).limit(1),
     )
-    cart = _generate_replenishment_cart_for_branch(db, actor_user, branch_id)
+    # The manager asked for fresh suggestions: removed items come back if still needed.
+    cart = _generate_replenishment_cart_for_branch(db, actor_user, branch_id, keep_removed=False)
     waiting_covered_items = _waiting_covered_items_for_branch(db, branch_id)
     pending_variance_exists = _has_pending_scan_variance(db, branch_id)
     db.commit()
@@ -13132,7 +13133,11 @@ def _generate_replenishment_cart_for_branch(
     branch_id: UUID,
     scan_session_id: UUID | None = None,
     notify: bool = False,
+    keep_removed: bool = True,
 ) -> BranchReplenishmentCart | None:
+    """keep_removed=False (the manager pressing Generate / Regenerate) starts the suggestions
+    over from current stock: items the manager removed earlier come back if they are still
+    needed. Automatic refreshes keep the manager's removals."""
     branch = _get_branch_or_404(db, branch_id)
     _refresh_branch_stock_levels_from_available_units(db, branch_id)
     items = list(
@@ -13176,8 +13181,9 @@ def _generate_replenishment_cart_for_branch(
                 or existing_item.item_note
             )
             if existing_item.is_removed:
-                removed_item_ids.add(existing_item.item_id)
-                preserved_items.append(existing_item)
+                if keep_removed:
+                    removed_item_ids.add(existing_item.item_id)
+                    preserved_items.append(existing_item)
             elif is_manual or is_user_edited:
                 preserved_items.append(existing_item)
 
