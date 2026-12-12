@@ -715,8 +715,8 @@ def _assignment_reads(user: User) -> list[UserAssignedBranchRead]:
 
 
 def _invite_response(user: User, otp: str, actor_user: User) -> UserInviteResponse:
-    """Email the invite to the new user, and return it to the admin too (as a fallback when the
-    email does not arrive; the admin is creating the account anyway)."""
+    """Email the invite to the new user. The link and code are returned to the admin only when
+    the email could not be sent, so they can pass them on themselves."""
     invite_link = f"{settings.FRONTEND_BASE_URL}/accept-invite?token={user.invite_token}"
     email_sent = send_invite_email(
         to=user.email,
@@ -729,8 +729,8 @@ def _invite_response(user: User, otp: str, actor_user: User) -> UserInviteRespon
     )
     return UserInviteResponse(
         user=_to_user_detail(user),
-        invite_link=invite_link,
-        otp=otp,
+        invite_link=None if email_sent else invite_link,
+        otp=None if email_sent else otp,
         invite_expires_at=user.invite_expires_at,
         email_sent=email_sent,
     )

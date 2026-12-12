@@ -1092,7 +1092,7 @@ function InviteInfoPanel({
           </h3>
           <p className="mt-1 text-sm text-emerald-800">
             {inviteInfo.email_sent
-              ? "They get a link and a code by email. If it does not arrive (check spam), share the details below with them yourself."
+              ? "They get the link and code by email. If it does not arrive (check spam), use Resend invite."
               : "The invite email could not be sent. Share this link and code with them yourself."}
           </p>
         </div>
@@ -1104,10 +1104,12 @@ function InviteInfoPanel({
           Dismiss
         </button>
       </div>
-      <div className="mt-4 grid gap-3 lg:grid-cols-[1fr_auto]">
-        <CodeBlock label="Invite Link" value={inviteInfo.invite_link} />
-        <CodeBlock label="OTP" value={inviteInfo.otp} />
-      </div>
+      {inviteInfo.invite_link && inviteInfo.otp ? (
+        <div className="mt-4 grid gap-3 lg:grid-cols-[1fr_auto]">
+          <CodeBlock label="Invite Link" value={inviteInfo.invite_link} />
+          <CodeBlock label="OTP" value={inviteInfo.otp} />
+        </div>
+      ) : null}
     </section>
   );
 }

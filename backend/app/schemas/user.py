@@ -82,8 +82,10 @@ class UserMcpAccessUpdate(BaseModel):
 
 class UserInviteResponse(BaseModel):
     user: UserDetailRead
-    invite_link: str
-    otp: str
+    # Only when the email could not be sent, so the admin can pass them on; once emailed, the
+    # link and code go to the new user only.
+    invite_link: str | None = None
+    otp: str | None = None
     invite_expires_at: datetime
     email_sent: bool = False  # the invite was emailed to the user
 

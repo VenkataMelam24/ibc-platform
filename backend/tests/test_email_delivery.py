@@ -118,7 +118,7 @@ class EmailDeliveryDbTests(unittest.TestCase):
         with self.assertRaises(HTTPException):
             auth_service.verify_password_reset_otp(self.db, self.user.email, right)
 
-    def test_invite_is_emailed_and_flagged(self) -> None:
+    def test_invite_is_emailed_and_not_shown_to_the_admin(self) -> None:
         payload = UserCreateInvite(
             full_name="New Ops", email=f"new-ops-{uuid.uuid4().hex[:8]}@ibc.com",
             role=UserRole.OPERATIONS_MANAGER, branch_assignments=[],
@@ -126,32 +126,39 @@ class EmailDeliveryDbTests(unittest.TestCase):
         with patch.object(user_service, "send_invite_email", return_value=True) as send:
             response = user_service.invite_user(self.db, payload, self.admin)
         self.assertTrue(response.email_sent)
+        # Once emailed, the link and code go to the new user only.
+        self.assertIsNone(response.otp)
+        self.assertIsNone(response.invite_link)
         kwargs = send.call_args.kwargs
         self.assertEqual(kwargs["to"], payload.email)
-        self.assertEqual(kwargs["otp"], response.otp)
         self.assertEqual(kwargs["role_label"], "Operations Manager")
         self.assertIn("/accept-invite?token=", kwargs["link"])
+        # The emailed code is the real one.
+        user_service.verify_invite_otp(self.db, email=payload.email, otp=kwargs["otp"], token=None)
 
-        with patch.object(user_service, "send_invite_email", return_value=False):
+        # When the email fails, the admin gets the details to pass on.
+        with patch.object(user_service, "send_invite_email", return_value=False) as send:
             again = user_service.resend_invite(self.db, response.user.id, self.admin)
         self.assertFalse(again.email_sent)
-        self.assertNotEqual(again.otp, response.otp)
+        self.assertEqual(again.otp, send.call_args.kwargs["otp"])
+        self.assertIsNotNone(again.invite_link)
 
     def test_five_wrong_invite_codes_cancel_it(self) -> None:
         payload = UserCreateInvite(
             full_name="New Ops", email=f"new-ops-{uuid.uuid4().hex[:8]}@ibc.com",
             role=UserRole.OPERATIONS_MANAGER, branch_assignments=[],
         )
-        with patch.object(user_service, "send_invite_email", return_value=True):
-            response = user_service.invite_user(self.db, payload, self.admin)
-        wrong = "000000" if response.otp != "000000" else "111111"
+        with patch.object(user_service, "send_invite_email", return_value=True) as send:
+            user_service.invite_user(self.db, payload, self.admin)
+        right = send.call_args.kwargs["otp"]
+        wrong = "000000" if right != "000000" else "111111"
         for _ in range(5):
             with self.assertRaises(HTTPException):
                 user_service.verify_invite_otp(self.db, email=payload.email, otp=wrong, token=None)
         invited = self.db.scalar(select(User).where(User.email == payload.email))
         self.assertIsNone(invited.invite_otp)
         with self.assertRaises(HTTPException):
-            user_service.verify_invite_otp(self.db, email=payload.email, otp=response.otp, token=None)
+            user_service.verify_invite_otp(self.db, email=payload.email, otp=right, token=None)
 
 
 if __name__ == "__main__":

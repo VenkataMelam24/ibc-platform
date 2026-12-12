@@ -63,8 +63,8 @@ export type UserRoleAssignmentPayload = {
 
 export type UserInviteResponse = {
   user: UserDetail;
-  invite_link: string;
-  otp: string;
+  invite_link: string | null;
+  otp: string | null;
   invite_expires_at: string;
   email_sent: boolean;
 };
