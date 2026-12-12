@@ -178,22 +178,22 @@ def send_purchase_order_email(
     manager_email: str | None,
     manager_phone: str | None,
     lines: list[tuple[str, str, int]],
-    total: str,
     pdf: bytes,
 ) -> bool:
     """A branch's purchase order to its vendor, PDF attached. The branch manager gets a copy, and
-    replies go to them."""
-    subject = f"Purchase Order {po_number} from IBC {branch_name}"
+    replies go to them. No prices: our prices are only estimates, the vendor's invoice sets them."""
+    branch_label = branch_name if branch_name.upper().startswith("IBC") else f"IBC {branch_name}"
+    subject = f"Purchase Order {po_number} from {branch_label}"
     contact = ", ".join(part for part in (manager_name, manager_phone, manager_email) if part)
     line_text = "\n".join(f"- {qty} x {name} ({pack})" for name, pack, qty in lines)
     text = (
         f"Hello {vendor_name},\n\n"
         f"Please find our purchase order {po_number} attached.\n\n"
-        f"{line_text}\n\nTotal: {total}\n\n"
-        f"Deliver to: IBC {branch_name}{', ' + branch_address if branch_address else ''}\n"
+        f"{line_text}\n\n"
+        f"Deliver to: {branch_label}{', ' + branch_address if branch_address else ''}\n"
         f"Contact: {contact}\n\n"
         f"Please reply to this email to confirm the order and the delivery date.\n\n"
-        f"Thank you,\nIBC {branch_name}\n"
+        f"Thank you,\n{branch_label}\n"
     )
     rows = "".join(
         f'<tr><td style="padding:6px 8px;border-bottom:1px solid #eee">{escape(name)}'
@@ -208,8 +208,7 @@ def send_purchase_order_email(
         f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:14px;margin:12px 0">'
         f'<tr><th style="text-align:left;padding:6px 8px;color:#6b7280;font-size:12px">Item</th>'
         f'<th style="text-align:right;padding:6px 8px;color:#6b7280;font-size:12px">Packs</th></tr>{rows}</table>'
-        f"<p><strong>Total:</strong> {escape(total)}</p>"
-        f"<p><strong>Deliver to:</strong> IBC {escape(branch_name)}"
+        f"<p><strong>Deliver to:</strong> {escape(branch_label)}"
         f"{'<br>' + escape(branch_address) if branch_address else ''}</p>"
         f"<p><strong>Contact:</strong> {escape(contact)}</p>"
         f'<p style="font-size:14px;color:#4b5563">Please reply to this email to confirm the order and the delivery date.</p>',

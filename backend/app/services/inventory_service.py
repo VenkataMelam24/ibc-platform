@@ -2326,7 +2326,6 @@ def email_vendor_purchase_order(db: Session, actor_user: User, po_id: UUID) -> t
         manager_email=actor_user.email,
         manager_phone=actor_user.phone,
         lines=lines,
-        total=f"{po.currency} {Decimal(po.total_value):.2f}",
         pdf=pdf,
     )
     if not sent:

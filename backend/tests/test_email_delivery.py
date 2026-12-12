@@ -67,14 +67,17 @@ class CodesOnScreenTests(unittest.TestCase):
             ok = email_service.send_purchase_order_email(
                 to="vendor@example.com", vendor_name="Spice Co", po_number="BPO-1", branch_name="Charlottenburg",
                 branch_address="Main St 1", manager_name="Riaz", manager_email="riaz@ibc.com", manager_phone=None,
-                lines=[("Basmati", "10 KG Bag", 2)], total="EUR 51.00", pdf=b"%PDF-1.4 test",
+                lines=[("Basmati", "10 KG Bag", 2)], pdf=b"%PDF-1.4 test",
             )
         self.assertTrue(ok)
         msg = sent[0]
         self.assertEqual(msg["To"], "vendor@example.com")
         self.assertEqual(msg["Cc"], "riaz@ibc.com")
         self.assertEqual(msg["Reply-To"], "riaz@ibc.com")
-        self.assertIn("BPO-1", msg["Subject"])
+        self.assertEqual(msg["Subject"], "Purchase Order BPO-1 from IBC Charlottenburg")
+        body = next(part.get_content() for part in msg.walk() if part.get_content_type() == "text/plain")
+        self.assertNotIn("EUR", body)  # no prices: they are only our estimate
+        self.assertNotIn("Total", body)
         [attachment] = list(msg.iter_attachments())
         self.assertEqual(attachment.get_filename(), "BPO-1.pdf")
         self.assertEqual(attachment.get_content_type(), "application/pdf")
