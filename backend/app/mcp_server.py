@@ -64,6 +64,10 @@ from app.services.mcp_oauth_service import (
 from app.services.mcp_token_service import ALEXA, CLAUDE, resolve_mcp_token
 from app.services.stock_ledger_service import StockLocation, get_stock_balance
 from app.services.stock_recon_service import list_recon_items, submit_count as submit_count_service
+from app.services.stock_opening_service import (
+    list_opening_items as list_opening_items_service,
+    register_opening_stock as register_opening_stock_service,
+)
 from app.services.stock_usage_service import (
     ADMIN_ROLES,
     assigned_branch_ids,
@@ -936,6 +940,70 @@ def submit_count(
 
 
 # ---------------------------------------------------------------------------
+# opening stock: a new branch registers what it already has (first-time setup)
+
+
+@mcp.tool()
+def get_opening_stock_items(count: int = 10, branch_id: str | None = None, location: str | None = None) -> dict[str, Any]:
+    """First-time setup: items whose current stock is not registered yet (a new branch already
+    has stock before IBC). Ask how much there is of one item at a time, then call
+    register_opening_stock. Branch Managers and admins only."""
+    with SessionLocal() as db:
+        user = _user(db)
+        where = _stock_location(db, user, location, branch_id)
+        result = _call(list_opening_items_service, db, user, where)
+        todo = [item for item in result.items if not item.registered]
+        return {
+            "registered": result.registered,
+            "total": result.total,
+            "still_to_register": len(todo),
+            "items": [
+                {
+                    "item_id": str(item.item_id),
+                    "item": item.item_name,
+                    "unit": item.unit,
+                    "pack": f"{_fmt(item.pack_size)} {item.unit}",
+                }
+                for item in todo[: max(1, min(count, 25))]
+            ],
+        }
+
+
+@mcp.tool()
+def register_opening_stock(
+    item_id: str,
+    quantity: float | None = None,
+    packs: int | None = None,
+    spoken_text: str | None = None,
+    branch_id: str | None = None,
+    location: str | None = None,
+) -> dict[str, Any]:
+    """Register how much of an item is on the shelf now, as its starting stock (first-time setup
+    only; once an item has stock records, use submit_count instead). Give the amount in the item's
+    unit (e.g. 25 for 25 kg) or in full packs; 0 means none. Repeat it back and get a yes first.
+    Pass what the user said as `spoken_text`."""
+    with SessionLocal() as db:
+        user = _user(db)
+        where = _stock_location(db, user, location, branch_id)
+        try:
+            item_uuid = UUID(item_id)
+        except ValueError:
+            raise ToolError("Item not found; use get_opening_stock_items or search_inventory_items.") from None
+        count = _call(
+            register_opening_stock_service,
+            db,
+            user,
+            where,
+            item_uuid,
+            quantity=quantity,
+            packs=packs,
+            source=StockMovementSource.CLAUDE,
+            spoken_text=spoken_text,
+        )
+        return {"registered": f"{_fmt(count.counted_quantity)} {count.item.unit} {count.item.item_name}"}
+
+
+# ---------------------------------------------------------------------------
 # Alexa: a separate endpoint (/alexa/mcp) with the voice tools only. Every active user may use
 # it (staff included); Claude (/mcp, all tools) is only for admins/managers a super admin allowed.
 
@@ -948,6 +1016,8 @@ ALEXA_TOOLS = (
     undo_last_usage,
     get_recon_items,
     submit_count,
+    get_opening_stock_items,
+    register_opening_stock,
     list_pending_deliveries,
     confirm_delivery,
     list_incoming_orders,
@@ -969,7 +1039,8 @@ alexa_mcp = FastMCP(
         "Answers are read aloud: keep them to one or two short sentences. "
         "Before recording usage, waste, a count or a delivery, repeat the item and amount and get a yes. "
         "If something was wrong, use undo_last_usage. For a recon, call get_recon_items and ask one item "
-        "at a time. "
+        "at a time. To register the stock a new branch already has (first-time setup), call "
+        "get_opening_stock_items and ask about one item at a time, then register_opening_stock. "
         "To add to the branch order cart (Branch Managers only): find the item with "
         "search_inventory_items; if the amount is missing, ask how much; if several items match, "
         "ask which one; say the packs it rounds up to (e.g. '5 kg is one 10 kg pack') and get a yes "

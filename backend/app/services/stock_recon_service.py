@@ -25,7 +25,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import settings
-from app.models.inventory import BranchStockLimit, InventoryItem
+from app.models.inventory import BranchStockLevel, BranchStockLimit, InventoryItem
 from app.models.stock_ledger import (
     StockBalance,
     StockCount,
@@ -231,6 +231,18 @@ def submit_count(
     balance = _lock_balance(db, location, item.id)
     balance.last_counted_at = now
     balance.last_counted_by_id = actor_user.id
+    if location.branch_id is not None:
+        # Live Inventory's "Last Updated" column reads the branch stock level: in quantity mode a
+        # count is what updates it (there are no barcode scans).
+        level = db.scalar(
+            select(BranchStockLevel).where(
+                BranchStockLevel.branch_id == location.branch_id,
+                BranchStockLevel.item_id == item.id,
+            )
+        )
+        if level is not None:
+            level.last_scanned_at = now
+            level.last_scanned_by_id = actor_user.id
 
     count = StockCount(
         location_type=location.location_type.value,

@@ -37,6 +37,9 @@ how much if the amount is missing. Before any tool that changes data (usage, was
 cart changes), repeat the item and amount and wait for a yes. Say how packs round up \
 ("five kilos is one ten kilo pack"). If a tool refuses, say why in plain words.
 
+A new branch registers the stock it already has once ("register stock", "opening stock"): get the \
+items still to register, ask how much there is of one item at a time, repeat it back, then register it.
+
 Nobody can submit an order or pay by voice: tell them to review and submit in the IBC app."""
 
 

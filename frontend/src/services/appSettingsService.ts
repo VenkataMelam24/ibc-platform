@@ -12,11 +12,16 @@ export interface AppSettings {
 
 export const NEXT_VERSION_LABEL = "Next version";
 
+/** Warehouse mode (central stock, packing, procurement) is switched off in this release. */
+export function isWarehouseLocked(settings: AppSettings | null): boolean {
+  return Boolean(settings && settings.warehouse_available === false && !settings.warehouse_enabled);
+}
+
 /** Admin pages that belong to warehouse mode or barcode stock, locked until the next version. */
 export function lockedAdminPaths(settings: AppSettings | null): string[] {
   if (!settings) return [];
   const locked: string[] = [];
-  if (settings.warehouse_available === false && !settings.warehouse_enabled) {
+  if (isWarehouseLocked(settings)) {
     locked.push("/super-admin/inventory/receive", "/super-admin/inventory/orders", "/super-admin/stock-log");
   }
   if (settings.barcode_available === false && settings.stock_mode === "QUANTITY") {

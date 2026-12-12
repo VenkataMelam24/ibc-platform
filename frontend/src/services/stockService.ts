@@ -430,3 +430,42 @@ export async function listStockCounts(
   params.set("limit", String(options.limit ?? 10));
   return request(`/recon/counts?${params.toString()}`);
 }
+
+// --- opening stock: a new branch registers what it already has (first-time setup) ---------------
+
+export interface OpeningStockItem {
+  item_id: string;
+  item_name: string;
+  category: string | null;
+  pack_description: string;
+  pack_size: string;
+  unit: string;
+  registered: boolean;
+  quantity: string;
+}
+
+export interface OpeningStockList {
+  location_type: StockLocationType;
+  branch_id: string | null;
+  total: number;
+  registered: number;
+  items: OpeningStockItem[];
+}
+
+export async function listOpeningStock(location: StockLocation): Promise<OpeningStockList> {
+  return request(`/opening?${locationParams(location).toString()}`);
+}
+
+export async function registerOpeningStock(
+  location: StockLocation,
+  lines: { item_id: string; quantity: string }[],
+): Promise<{ registered: number }> {
+  return request("/opening", {
+    method: "POST",
+    body: JSON.stringify({
+      location_type: location.locationType,
+      branch_id: location.branchId ?? null,
+      lines,
+    }),
+  });
+}

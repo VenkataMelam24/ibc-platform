@@ -11,6 +11,7 @@ import {
   Keyboard,
   History,
   LayoutGrid,
+  Lock,
   Package,
   PackageOpen,
   RefreshCw,
@@ -60,6 +61,13 @@ import type {
   WarehouseQuickScanSummary,
 } from "../../types/inventory";
 import { SharedBranchInventoryMonitor } from "../operations-manager/InventoryPage";
+import ComingNextVersion from "../../components/ComingNextVersion";
+import {
+  type AppSettings,
+  NEXT_VERSION_LABEL,
+  getAppSettings,
+  isWarehouseLocked,
+} from "../../services/appSettingsService";
 import InventoryCatalogue from "./InventoryCatalogue";
 import WarehouseInventorySetup from "./WarehouseInventorySetup";
 import WarehouseProcurementCart from "./WarehouseProcurementCart";
@@ -100,6 +108,20 @@ export default function InventoryItemsAdminPage() {
     : "/super-admin/inventory";
   const query = useMemo(() => new URLSearchParams(location.search), [location.search]);
   const view = resolveInventoryView(query);
+  const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
+  const warehouseLocked = isWarehouseLocked(appSettings);
+
+  useEffect(() => {
+    let active = true;
+    getAppSettings()
+      .then((settings) => {
+        if (active) setAppSettings(settings);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   function navigateTo(nextQuery: string) {
     navigate(`${basePath}?${nextQuery}`);
@@ -109,13 +131,17 @@ export default function InventoryItemsAdminPage() {
     <SuperAdminLayout
       contentClassName="min-h-[calc(100vh-73px)] px-4 py-6 sm:px-6 lg:px-8 lg:py-8"
       title="Inventory"
-      subtitle="Manage branch stock and warehouse procurement"
+      subtitle={warehouseLocked ? "Manage branch stock" : "Manage branch stock and warehouse procurement"}
     >
       <div style={{ background: PAGE_BG }} className="-m-4 min-h-[calc(100vh-73px)] p-4 sm:-m-6 sm:p-6 lg:-m-8 lg:p-8">
         {view === "landing" ? (
           <InventoryLandingPage
             navigateTo={navigateTo}
+            warehouseLocked={warehouseLocked}
           />
+        ) : warehouseLocked && view.startsWith("warehouse") ? (
+          // Opened by link or bookmark while warehouse mode is off.
+          <ComingNextVersion message="Warehouse stock and procurement are switched off in this release. Branches order directly from their vendors." />
         ) : (
           <InventoryFunctionalView
             basePath={basePath}
@@ -130,8 +156,10 @@ export default function InventoryItemsAdminPage() {
 
 function InventoryLandingPage({
   navigateTo,
+  warehouseLocked,
 }: {
   navigateTo: (query: string) => void;
+  warehouseLocked: boolean;
 }) {
   return (
     <div className="mx-auto max-w-7xl space-y-6">
@@ -141,7 +169,7 @@ function InventoryLandingPage({
           Inventory
         </h1>
         <p className="mt-1 text-sm font-medium" style={{ color: MUTED }}>
-          Manage branch stock and warehouse procurement
+          {warehouseLocked ? "Manage branch stock" : "Manage branch stock and warehouse procurement"}
         </p>
       </header>
 
@@ -175,10 +203,12 @@ function InventoryLandingPage({
           icon={Warehouse}
           iconBg="rgba(243,156,18,0.1)"
           iconColor={AMBER}
+          locked={warehouseLocked}
           subtitle="Central stock and procurement management"
           title="Warehouse"
         >
           <InventoryMenuRow
+            disabled={warehouseLocked}
             icon={ScanLine}
             iconColor={GREEN}
             subtitle="View central stock levels"
@@ -186,6 +216,7 @@ function InventoryLandingPage({
             onClick={() => navigateTo("area=warehouse&view=live")}
           />
           <InventoryMenuRow
+            disabled={warehouseLocked}
             icon={ClipboardList}
             iconColor={BLUE}
             subtitle="Master inventory and procurement"
@@ -199,10 +230,12 @@ function InventoryLandingPage({
           icon={ShoppingCart}
           iconBg="rgba(243,156,18,0.1)"
           iconColor={AMBER}
+          locked={warehouseLocked}
           subtitle="Product catalogue for warehouse ordering"
           title="Procurement"
         >
           <InventoryMenuRow
+            disabled={warehouseLocked}
             icon={LayoutGrid}
             iconColor={AMBER}
             subtitle="Browse and order from vendor catalogue"
@@ -210,6 +243,7 @@ function InventoryLandingPage({
             onClick={() => navigateTo("area=warehouse&view=setup&setup=procurement&procurementTab=catalogue")}
           />
           <InventoryMenuRow
+            disabled={warehouseLocked}
             icon={ShoppingBasket}
             iconColor={AMBER}
             subtitle="Review selected products grouped by vendor"
@@ -229,6 +263,7 @@ function InventorySectionCard({
   icon: Icon,
   iconBg,
   iconColor,
+  locked = false,
   subtitle,
   title,
 }: {
@@ -237,19 +272,25 @@ function InventorySectionCard({
   icon: LucideIcon;
   iconBg: string;
   iconColor: string;
+  /** Part of warehouse mode, which comes in the next version: shown but not usable. */
+  locked?: boolean;
   subtitle: string;
   title: string;
 }) {
   return (
     <article
-      className="inventory-card-in rounded-[20px] border p-7 transition duration-150 hover:shadow-lg"
+      aria-disabled={locked || undefined}
+      className={[
+        "inventory-card-in rounded-[20px] border p-7 transition duration-150",
+        locked ? "" : "hover:shadow-lg",
+      ].join(" ")}
       style={{
         animationDelay: `${animationDelayMs}ms`,
-        background: CARD_BG,
+        background: locked ? "#FBFBFC" : CARD_BG,
         borderColor: BORDER,
       }}
       onMouseEnter={(event) => {
-        event.currentTarget.style.borderColor = "rgba(192,57,43,0.2)";
+        if (!locked) event.currentTarget.style.borderColor = "rgba(192,57,43,0.2)";
       }}
       onMouseLeave={(event) => {
         event.currentTarget.style.borderColor = BORDER;
@@ -258,12 +299,20 @@ function InventorySectionCard({
       <div className="flex items-start gap-3">
         <span
           className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full"
-          style={{ background: iconBg, color: iconColor }}
+          style={{ background: locked ? "rgba(0,0,0,0.04)" : iconBg, color: locked ? MUTED : iconColor }}
         >
           <Icon size={22} />
         </span>
-        <div className="min-w-0">
-          <h2 className="text-xl font-extrabold tracking-normal" style={{ color: TEXT }}>{title}</h2>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-xl font-extrabold tracking-normal" style={{ color: locked ? MUTED : TEXT }}>{title}</h2>
+            {locked ? (
+              <span className="inline-flex items-center gap-1 rounded-full border border-[#E8B96A]/60 bg-[#E8B96A]/15 px-2 py-0.5 text-[11px] font-extrabold text-[#8A5A12]">
+                <Lock size={11} aria-hidden />
+                {NEXT_VERSION_LABEL}
+              </span>
+            ) : null}
+          </div>
           <p className="mt-1 truncate text-[13px] font-medium" style={{ color: MUTED }}>
             {subtitle}
           </p>
@@ -279,6 +328,7 @@ function InventorySectionCard({
 
 function InventoryMenuRow({
   active = false,
+  disabled = false,
   icon: Icon,
   iconColor,
   subtitle,
@@ -286,12 +336,33 @@ function InventoryMenuRow({
   onClick,
 }: {
   active?: boolean;
+  disabled?: boolean;
   icon: LucideIcon;
   iconColor: string;
   subtitle: string;
   title: string;
   onClick: () => void;
 }) {
+  if (disabled) {
+    return (
+      <div
+        aria-disabled
+        className="flex w-full cursor-not-allowed items-center gap-3 rounded-[10px] px-2 py-3.5 text-left opacity-60"
+        title="Coming in the next version"
+      >
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg" style={{ color: MUTED }}>
+          <Icon size={18} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-extrabold" style={{ color: MUTED }}>{title}</span>
+          <span className="mt-0.5 block truncate text-xs font-medium" style={{ color: MUTED }}>
+            {subtitle}
+          </span>
+        </span>
+        <Lock className="shrink-0" color={MUTED} size={15} aria-label="Locked" />
+      </div>
+    );
+  }
   return (
     <button
       className="group flex w-full items-center gap-3 rounded-[10px] px-2 py-3.5 text-left transition duration-150"

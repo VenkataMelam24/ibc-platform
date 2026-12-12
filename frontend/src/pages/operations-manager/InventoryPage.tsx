@@ -1760,7 +1760,7 @@ function StockLevelRow({
       </td>
       <td className="px-4 py-4">
         <p className="text-sm font-semibold text-gray-700">
-          {level.last_scanned_at ? formatDateTime(level.last_scanned_at) : "Never scanned"}
+          {level.last_scanned_at ? formatDateTime(level.last_scanned_at) : "Not counted yet"}
         </p>
         {level.last_scan_type ? (
           <p className="mt-1 text-xs text-gray-500">

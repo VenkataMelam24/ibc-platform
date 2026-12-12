@@ -1271,9 +1271,9 @@ function inventoryLastUpdated(
   branchTimezone?: string | null,
 ) {
   if (!level.last_scanned_at) {
-    return "Never scanned";
+    return "Not counted yet";
   }
-  return formatTime(level.last_scanned_at, branchTimezone) || "Never scanned";
+  return formatTime(level.last_scanned_at, branchTimezone) || "Not counted yet";
 }
 
 

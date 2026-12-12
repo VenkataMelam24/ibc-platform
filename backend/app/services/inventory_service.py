@@ -4278,18 +4278,18 @@ def validate_warehouse_stock_limit(
         if require_limits:
             raise HTTPException(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="Warehouse stock limits are required.",
+                detail="Stock limits are required: enter Min, Reorder Point and Max.",
             )
         return
     if any(value is None for value in values):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Warehouse stock limits are required.",
+            detail="Stock limits are required: enter Min, Reorder Point and Max.",
         )
     if min_stock < Decimal("0") or reorder_point < Decimal("0") or max_stock < Decimal("0"):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Warehouse stock limits must be greater than or equal to zero.",
+            detail="Stock limits must be zero or more.",
         )
     if min_stock > reorder_point or reorder_point > max_stock:
         raise HTTPException(
@@ -8194,8 +8194,15 @@ def _delete_uploaded_file(image_url: str | None) -> None:
 
 
 def _warehouse_product_pack_description(product: WarehouseProduct) -> str:
-    quantity = f"{product.quantity_per_pack:f}".rstrip("0").rstrip(".")
-    return f"{quantity} {product.quantity_unit} {product.pack_type}".strip()
+    quantity = Decimal(str(product.quantity_per_pack))
+    # Strip only decimal zeros: "10" must stay "10" (stripping "0" from it gave "1 KG Bag").
+    quantity_text = (
+        str(int(quantity))
+        if quantity == quantity.to_integral_value()
+        else f"{quantity.normalize():f}"
+    )
+    unit = product.quantity_unit.value if hasattr(product.quantity_unit, "value") else product.quantity_unit
+    return f"{quantity_text} {unit} {product.pack_type}".strip()
 
 
 def _validate_invoice_upload(filename: str, content_type: str | None, content: bytes) -> None:

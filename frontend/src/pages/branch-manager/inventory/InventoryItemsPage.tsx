@@ -54,7 +54,8 @@ export default function BranchManagerInventoryItemsPage() {
 
   function changeTab(tab: InventoryTab) {
     setActiveTab(tab);
-    setSearchParams(tab === "setup" ? {} : { tab });
+    // Live Inventory is the default tab, so it needs no ?tab= in the URL.
+    setSearchParams(tab === "live" ? {} : { tab });
   }
 
   return (
@@ -78,14 +79,15 @@ export default function BranchManagerInventoryItemsPage() {
 
       <div className="flex flex-wrap gap-2 rounded-2xl border border-gray-200 bg-white p-2 shadow-sm">
         <InventoryTabButton
-          active={activeTab === "setup"}
-          label={warehouseEnabled === false ? "Branch Inventory Setup" : "Inventory Setup"}
-          onClick={() => changeTab("setup")}
-        />
-        <InventoryTabButton
           active={activeTab === "live"}
           label="Live Inventory"
           onClick={() => changeTab("live")}
+        />
+        <InventoryTabButton
+          active={activeTab === "cart"}
+          badge={cartCount}
+          label="Replenishment Cart"
+          onClick={() => changeTab("cart")}
         />
         {warehouseEnabled === false ? (
           <InventoryTabButton
@@ -95,10 +97,9 @@ export default function BranchManagerInventoryItemsPage() {
           />
         ) : null}
         <InventoryTabButton
-          active={activeTab === "cart"}
-          badge={cartCount}
-          label="Replenishment Cart"
-          onClick={() => changeTab("cart")}
+          active={activeTab === "setup"}
+          label={warehouseEnabled === false ? "Branch Inventory Setup" : "Inventory Setup"}
+          onClick={() => changeTab("setup")}
         />
         {isQuantityMode ? null : (
           <InventoryTabButton
@@ -308,8 +309,8 @@ function ScanMenuItem({
 
 
 function tabFromQuery(value: string | null): InventoryTab {
-  if (value === "live" || value === "cart" || value === "consumed" || value === "products") return value;
-  return "setup";
+  if (value === "setup" || value === "cart" || value === "consumed" || value === "products") return value;
+  return "live";
 }
 
 

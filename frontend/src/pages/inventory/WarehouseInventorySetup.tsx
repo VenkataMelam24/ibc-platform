@@ -1079,7 +1079,7 @@ function ProductModal({
           </div>
         ) : (
           <p className="mt-3 text-xs font-semibold text-gray-500">
-            Add vendor invoice names, common misspellings, or OCR-friendly product names for this warehouse product.
+            Add vendor invoice names, common misspellings, or OCR-friendly product names for this product.
           </p>
         )}
       </div>
@@ -1720,17 +1720,17 @@ function validateWarehouseLimitForm(form: WarehouseSetupProductInput) {
   const rawValues = [form.min_stock, form.reorder_point, form.max_stock];
   const hasAnyLimit = rawValues.some((value) => String(value ?? "").trim() !== "");
   if (!hasAnyLimit) {
-    return "Warehouse stock limits are required.";
+    return "Stock limits are required: enter Min, Reorder Point and Max.";
   }
   const hasAllLimits = rawValues.every((value) => String(value ?? "").trim() !== "");
   if (!hasAllLimits) {
-    return "Warehouse stock limits are required.";
+    return "Stock limits are required: enter Min, Reorder Point and Max.";
   }
   const minStock = Number(form.min_stock);
   const reorderPoint = Number(form.reorder_point);
   const maxStock = Number(form.max_stock);
   if (![minStock, reorderPoint, maxStock].every((value) => Number.isFinite(value) && value >= 0)) {
-    return "Warehouse stock limits must be greater than or equal to zero.";
+    return "Stock limits must be zero or more.";
   }
   if (minStock > reorderPoint || reorderPoint > maxStock) {
     return "Stock limits must follow Min ≤ Reorder Point ≤ Max.";

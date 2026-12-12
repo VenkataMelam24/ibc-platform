@@ -31,6 +31,7 @@ import type {
   TodayScanStatusResponse,
 } from "../../../types/inventory";
 import ScanVarianceReviewModal from "./ScanVarianceReviewModal";
+import { OpeningStockCard } from "./RegisterOpeningStock";
 import ItemUnitTraceDrawer from "./ItemUnitTraceDrawer";
 
 
@@ -320,6 +321,10 @@ export default function LiveInventoryTab({
         </section>
       ) : null}
 
+      {quantityMode ? (
+        <OpeningStockCard branchId={branchId} onRegistered={() => void loadLiveInventory()} />
+      ) : null}
+
       {pendingOnboarding.length > 0 ? (
         <NewItemOnboardingCard
           actionId={onboardingActionId}
@@ -327,18 +332,6 @@ export default function LiveInventoryTab({
           onAddToCart={addOnboardingToCart}
           onScanStock={startOnboardingStockLoad}
         />
-      ) : null}
-
-      {quantityMode ? (
-        <section className="rounded-2xl border border-[#E8B96A]/40 bg-[#E8B96A]/10 p-5 shadow-sm">
-          <h2 className="text-lg font-extrabold text-[#3D0F0F]">Stock is tracked by quantity</h2>
-          <p className="mt-1 text-sm font-semibold text-[#3D0F0F]/75">
-            No barcode scans. Deliveries, usage and waste are recorded in the Stock Log or by Alexa.
-          </p>
-          <button className="btn btn-primary mt-4" type="button" onClick={() => navigate("/branch-manager/stock-log")}>
-            Open Stock Log
-          </button>
-        </section>
       ) : null}
 
       {!quantityMode && scanStatus?.can_initial_load === true && !setupPromptDismissed ? (
@@ -815,7 +808,7 @@ function StockLevelRow({
       </td>
       <td className="px-4 py-4">
         <p className="text-sm font-semibold text-gray-700">
-          {level.last_scanned_at ? formatDateTime(level.last_scanned_at) : "Never scanned"}
+          {level.last_scanned_at ? formatDateTime(level.last_scanned_at) : "Not counted yet"}
         </p>
         {level.last_scan_type ? (
           <p className="mt-1 text-xs text-gray-500">

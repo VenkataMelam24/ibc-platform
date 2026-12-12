@@ -39,6 +39,8 @@ from app.schemas.stock import (
     SubmitCountRequest,
 )
 from app.services import stock_recon_service as recon
+from app.services import stock_opening_service as opening
+from app.schemas.stock import OpeningStockListResponse, RegisterOpeningStockRequest, RegisterOpeningStockResponse
 from app.services.stock_delivery_service import confirm_delivery, list_pending_deliveries
 from app.services.stock_usage_service import (
     list_balances,
@@ -266,3 +268,31 @@ def read_recon_counts(
     return recon.list_counts(
         db, current_user, location_from(location_type, branch_id), only_differences=only_differences, limit=limit
     )
+
+
+@router.get("/opening", response_model=OpeningStockListResponse)
+def read_opening_stock(
+    location_type: StockLocationType = Query(StockLocationType.BRANCH),
+    branch_id: UUID | None = Query(None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> OpeningStockListResponse:
+    """Items and whether their current stock is registered yet (first-time setup)."""
+    return opening.list_opening_items(db, current_user, location_from(location_type, branch_id))
+
+
+@router.post("/opening", response_model=RegisterOpeningStockResponse)
+def register_opening_stock(
+    payload: RegisterOpeningStockRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> RegisterOpeningStockResponse:
+    """Register what is on the shelf now for items with no stock records yet. All or nothing."""
+    counts = opening.register_opening_stock_lines(
+        db,
+        current_user,
+        location_from(payload.location_type, payload.branch_id),
+        payload.lines,
+        note=payload.note,
+    )
+    return RegisterOpeningStockResponse(registered=len(counts), items=[recon.read_count(c) for c in counts])

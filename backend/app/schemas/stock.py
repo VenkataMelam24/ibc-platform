@@ -332,3 +332,43 @@ class StockCountRead(BaseModel):
 class StockCountListResponse(BaseModel):
     alert_percent: int
     items: list[StockCountRead]
+
+
+# --- opening stock: registering what a new branch already has ---------------------------------
+
+
+class OpeningStockItem(BaseModel):
+    item_id: UUID
+    item_name: str
+    category: str | None
+    pack_description: str
+    pack_size: Decimal
+    unit: str
+    registered: bool  # has stock records here already (registered, delivered, used or counted)
+    quantity: Decimal  # current stock
+
+
+class OpeningStockListResponse(BaseModel):
+    location_type: str
+    branch_id: UUID | None
+    total: int
+    registered: int
+    items: list[OpeningStockItem]
+
+
+class OpeningStockLine(BaseModel):
+    item_id: UUID
+    quantity: Decimal | None = Field(None, ge=0)
+    packs: int | None = Field(None, ge=0)
+
+
+class RegisterOpeningStockRequest(BaseModel):
+    location_type: StockLocationType = StockLocationType.BRANCH
+    branch_id: UUID | None = None
+    lines: list[OpeningStockLine] = Field(min_length=1, max_length=500)
+    note: str | None = Field(None, max_length=500)
+
+
+class RegisterOpeningStockResponse(BaseModel):
+    registered: int
+    items: list[StockCountRead]
