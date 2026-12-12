@@ -949,6 +949,7 @@ def update_warehouse_setup_product(
         product.create_in_branch_inventory = True
     elif requested_branch_inventory is False and product.branch_inventory_item_id is None:
         product.create_in_branch_inventory = False
+    _sync_branch_item_from_product(db, actor_user, product)
     _sync_branch_limits_from_product(db, actor_user, product)
     product.updated_by_id = actor_user.id
     if alias_names is not None:
@@ -4390,6 +4391,35 @@ def calculate_branch_stock_status(
     if current_quantity <= suggested_threshold:
         return BranchStockStatus.SUGGESTED
     return BranchStockStatus.GOOD
+
+
+def effective_branch_stock_status(
+    level: BranchStockLevel | None,
+    limit: BranchStockLimit | None,
+) -> BranchStockStatus:
+    """The one way to get an item's stock status: current stock against the current limits."""
+    active = limit if limit is not None and limit.is_active else None
+    return calculate_branch_stock_status(
+        level.current_quantity if level is not None else None,
+        active.min_stock if active else None,
+        active.reorder_point if active else None,
+        active.max_stock if active else None,
+    )
+
+
+def _refresh_branch_level_status(db: Session, branch_id: UUID, item_id: UUID) -> None:
+    """Keep the stored status in step after the limits change (other readers still use it)."""
+    level = db.scalar(
+        select(BranchStockLevel).where(BranchStockLevel.branch_id == branch_id, BranchStockLevel.item_id == item_id)
+    )
+    if level is None:
+        return
+    limit = db.scalar(
+        select(BranchStockLimit).where(BranchStockLimit.branch_id == branch_id, BranchStockLimit.item_id == item_id)
+    )
+    status_value = effective_branch_stock_status(level, limit).value
+    if level.status != status_value:
+        level.status = status_value
 
 
 def start_stock_scan_session(
@@ -12020,7 +12050,8 @@ def calculate_replenishment_need(
     if stock_level is None or stock_limit is None:
         return None
     current_quantity = stock_level.current_quantity
-    if current_quantity is None or stock_level.status == BranchStockStatus.UNKNOWN.value:
+    live_status = effective_branch_stock_status(stock_level, stock_limit)
+    if current_quantity is None or live_status == BranchStockStatus.UNKNOWN:
         return None
     if stock_limit.reorder_point is None or stock_limit.max_stock is None:
         return None
@@ -12042,7 +12073,7 @@ def calculate_replenishment_need(
     covered_quantity = Decimal(suggested_units) * item.pack_size
     return {
         "trigger_type": trigger_type,
-        "stock_status": stock_level.status,
+        "stock_status": live_status.value,
         "current_quantity": current_quantity,
         "waiting_for_arrival_units": waiting_units,
         "waiting_for_arrival_quantity": waiting_quantity,
@@ -13073,16 +13104,9 @@ def _branch_stock_level_read(
     level: BranchStockLevel | None,
     limit: BranchStockLimit | None,
 ) -> BranchStockLevelRead:
-    status_value = (
-        BranchStockStatus(level.status)
-        if level
-        else calculate_branch_stock_status(
-            None,
-            limit.min_stock if limit else None,
-            limit.reorder_point if limit else None,
-            limit.max_stock if limit else None,
-        )
-    )
+    # Always from the current stock and the current limits, never a stored copy: a status saved
+    # before the limits existed said "Unknown" forever.
+    status_value = effective_branch_stock_status(level, limit)
     return BranchStockLevelRead(
         item_id=item.id,
         item_name=item.item_name,
@@ -15087,6 +15111,22 @@ def _notify_branch_item_onboarding(
     )
 
 
+def _sync_branch_item_from_product(db: Session, actor_user: User, product: WarehouseProduct) -> None:
+    """The product is the one record of an item's name, pack and unit: an edit reaches the branch
+    inventory item every feature reads (Live Inventory, cart, catalogue, Alexa, stock log)."""
+    if product.branch_inventory_item_id is None:
+        return
+    item = db.get(InventoryItem, product.branch_inventory_item_id)
+    if item is None:
+        return
+    item.item_name = product.product_name
+    item.pack_description = _warehouse_product_pack_description(product)
+    item.pack_size = product.quantity_per_pack
+    item.unit = product.quantity_unit
+    item.is_active = product.is_active
+    item.updated_by_id = actor_user.id
+
+
 def _sync_branch_limits_from_product(db: Session, actor_user: User, product: WarehouseProduct) -> None:
     """A Branch Manager's product setup (warehouse mode off) gives the product's min / reorder /
     max: these are that branch's stock limits, which Live Inventory, low-stock status and the
@@ -15128,6 +15168,8 @@ def _sync_branch_limits_from_product(db: Session, actor_user: User, product: War
             limit.max_stock = product.max_stock
             limit.is_active = True
             limit.updated_by_id = actor_user.id
+        db.flush()
+        _refresh_branch_level_status(db, branch_id, item.id)
 
 
 def _upsert_branch_limit(
@@ -15181,6 +15223,8 @@ def _upsert_branch_limit(
         _ensure_zero_stock_level_for_new_branch_item(db, branch.id, item, limit, actor_user)
         onboarding = _ensure_pending_item_onboarding(db, branch.id, item.id, limit.id, actor_user)
         _notify_branch_item_onboarding(db, branch, item, onboarding)
+    db.flush()
+    _refresh_branch_level_status(db, branch.id, item.id)
     return limit
 
 

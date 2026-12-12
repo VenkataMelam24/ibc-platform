@@ -2,6 +2,7 @@
 Live Inventory reads. They used to stay on the product only, so Live Inventory said "Not set"."""
 
 import unittest
+from datetime import UTC, datetime
 import uuid
 from decimal import Decimal
 from unittest.mock import patch
@@ -11,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.db.session import engine
 from app.models.branch import Branch
-from app.models.inventory import BranchStockLimit
+from app.models.inventory import BranchStockLevel, BranchStockLimit, InventoryItem
 from app.models.user import User, UserRole, UserStatus
 from app.models.user_branch_assignment import UserBranchAssignment
 from app.schemas.inventory import WarehouseSetupProductCreate, WarehouseSetupProductUpdate
@@ -60,6 +61,41 @@ class BranchProductLimitTests(unittest.TestCase):
         ))
         self.db.refresh(limit)
         self.assertEqual((limit.min_stock, limit.reorder_point, limit.max_stock), (Decimal("8"), Decimal("12"), Decimal("30")))
+
+
+    def test_status_and_cart_use_current_limits_not_a_stored_status(self) -> None:
+        """Like "abc" on Azure: stock was registered before the limits existed, so the stored
+        status said UNKNOWN; once limits exist, Live Inventory and the cart must see LOW/CRITICAL."""
+        item = InventoryItem(item_name=f"abc {self.tag}", pack_description="1 KG Bag", pack_size=Decimal("1"), unit="KG", price_per_unit=Decimal("0"), barcode=uuid.uuid4().hex[:20])
+        self.db.add(item)
+        self.db.flush()
+        self.db.add(BranchStockLevel(branch_id=self.branch.id, item_id=item.id, current_quantity=Decimal("1"), status="UNKNOWN", updated_at=datetime.now(UTC)))
+        self.db.add(BranchStockLimit(branch_id=self.branch.id, item_id=item.id, min_stock=Decimal("1"), reorder_point=Decimal("2"), max_stock=Decimal("4")))
+        self.db.flush()
+
+        levels = inventory_service.get_branch_stock_levels(self.db, self.manager, self.branch.id)
+        row = next(level for level in levels.levels if level.item_id == item.id)
+        self.assertEqual(row.status.value, "CRITICAL")  # 1 kg is at the minimum
+        self.assertEqual(levels.summary.critical_count, 1)
+
+        result = inventory_service.generate_replenishment_cart_for_branch(self.db, self.manager, self.branch.id)
+        self.assertIsNotNone(result.cart)
+        line = next(i for i in result.cart.items if i.item_id == item.id)
+        self.assertEqual(line.suggested_units, 3)  # up to max 4 kg from 1 kg = 3 bags of 1 kg
+
+    def test_editing_the_product_updates_the_branch_item(self) -> None:
+        product = inventory_service.create_warehouse_setup_product(self.db, self.manager, WarehouseSetupProductCreate(
+            product_name=f"Oil {self.tag}", pack_type="Tin", quantity_per_pack=Decimal("5"), quantity_unit="L",
+            create_in_branch_inventory=True, min_stock=Decimal("5"), reorder_point=Decimal("10"), max_stock=Decimal("20"),
+        ))
+        inventory_service.update_warehouse_setup_product(self.db, self.manager, product.id, WarehouseSetupProductUpdate(
+            product_name=f"Sunflower Oil {self.tag}", quantity_per_pack=Decimal("10"),
+        ))
+        item = self.db.get(InventoryItem, product.branch_inventory_item_id)
+        self.db.refresh(item)
+        self.assertEqual(item.item_name, f"Sunflower Oil {self.tag}")
+        self.assertEqual(item.pack_size, Decimal("10"))
+        self.assertEqual(item.pack_description, "10 L Tin")
 
 
 if __name__ == "__main__":
