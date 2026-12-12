@@ -221,17 +221,30 @@ class StockLedgerTests(unittest.TestCase):
 
 
 class AppSettingsReadTests(unittest.TestCase):
-    def test_unknown_stock_mode_value_falls_back_to_barcode(self) -> None:
-        from unittest.mock import MagicMock
+    def test_unknown_or_missing_stock_mode_falls_back_to_release_default(self) -> None:
+        # Barcode ships in the next version: while it is unavailable the default is quantity.
+        from unittest.mock import MagicMock, patch
+
+        from app.core.config import settings as app_config
 
         db = MagicMock()
         db.execute.return_value.scalars.return_value.all.return_value = [
             SimpleNamespace(key="stock_mode", value="nonsense"),
             SimpleNamespace(key="warehouse_enabled", value="False"),
         ]
-        settings = app_settings_service.get_app_settings(db)
-        self.assertEqual(settings.stock_mode, StockMode.BARCODE)
-        self.assertFalse(settings.warehouse_enabled)
+        with patch.object(app_config, "BARCODE_MODE_AVAILABLE", False), patch.object(
+            app_config, "QUANTITY_STOCK_MODE_ENABLED", True
+        ):
+            settings = app_settings_service.get_app_settings(db)
+            self.assertEqual(settings.stock_mode, StockMode.QUANTITY)
+            self.assertFalse(settings.warehouse_enabled)
+        with patch.object(app_config, "BARCODE_MODE_AVAILABLE", True):
+            self.assertEqual(app_settings_service.get_app_settings(db).stock_mode, StockMode.BARCODE)
+        db.execute.return_value.scalars.return_value.all.return_value = []
+        with patch.object(app_config, "BARCODE_MODE_AVAILABLE", False), patch.object(
+            app_config, "QUANTITY_STOCK_MODE_ENABLED", True
+        ):
+            self.assertEqual(app_settings_service.get_app_settings(db).stock_mode, StockMode.QUANTITY)
 
 
 if __name__ == "__main__":

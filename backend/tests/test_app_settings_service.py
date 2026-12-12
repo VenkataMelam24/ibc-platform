@@ -10,13 +10,19 @@ from app.services.app_settings_service import (
 
 
 class AppSettingsServiceTests(unittest.TestCase):
-    def test_missing_setting_defaults_to_warehouse_enabled(self) -> None:
+    def test_missing_setting_follows_warehouse_availability(self) -> None:
+        # A fresh database has no rows: warehouse is on only when the feature is available.
+        from unittest.mock import patch
+
+        from app.core.config import settings as app_config
+
         db = MagicMock()
         db.execute.return_value.scalars.return_value.all.return_value = []
 
-        settings = get_app_settings(db)
-
-        self.assertTrue(settings.warehouse_enabled)
+        with patch.object(app_config, "WAREHOUSE_MODE_AVAILABLE", False):
+            self.assertFalse(get_app_settings(db).warehouse_enabled)
+        with patch.object(app_config, "WAREHOUSE_MODE_AVAILABLE", True):
+            self.assertTrue(get_app_settings(db).warehouse_enabled)
 
     def test_partially_received_purchase_order_is_not_terminal(self) -> None:
         self.assertNotIn("PARTIALLY_RECEIVED", _VENDOR_PO_TERMINAL_STATUSES)
