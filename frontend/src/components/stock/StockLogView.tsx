@@ -71,12 +71,15 @@ export default function StockLogView({
   branchId,
   locationName,
   stockMode,
+  warehouseEnabled = true,
   isReady = true,
 }: {
   locationType: StockLocation["locationType"];
   branchId?: string | null;
   locationName?: string | null;
   stockMode: "BARCODE" | "QUANTITY";
+  /** Head office orders only exist while warehouse mode is on. */
+  warehouseEnabled?: boolean;
   isReady?: boolean;
 }) {
   const location = useMemo<StockLocation>(() => ({ locationType, branchId: branchId ?? null }), [locationType, branchId]);
@@ -193,7 +196,7 @@ export default function StockLogView({
         />
       ) : null}
 
-      {isQuantityMode && isReady && !isWarehouse ? (
+      {isQuantityMode && isReady && !isWarehouse && warehouseEnabled ? (
         <IncomingOrders
           location={location}
           onConfirmed={async (message) => {

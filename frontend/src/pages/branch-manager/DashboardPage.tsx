@@ -11,6 +11,8 @@ import { FormEvent, useEffect, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
 import { useBranchManager } from "../../layouts/BranchManagerLayout";
+import { listDirectPOs } from "../../services/branchDirectProcurementService";
+import { getBranchStockLevels } from "../../services/inventoryService";
 import { getBranchRosterAttendance } from "../../services/rosterService";
 import { getBranchAvailability } from "../../services/staffAvailabilityService";
 import {
@@ -54,6 +56,8 @@ export default function DashboardPage() {
   const [availabilitySummary, setAvailabilitySummary] =
     useState<BranchAvailabilitySummary | null>(null);
   const [workforce, setWorkforce] = useState<RosterAttendanceResponse | null>(null);
+  const [inventoryNote, setInventoryNote] = useState<ModuleNote | null>(null);
+  const [activeOrders, setActiveOrders] = useState<number | null>(null);
   const [availabilityWeekStart] = useState(nextMondayIso);
   const [error, setError] = useState("");
   const [actionError, setActionError] = useState("");
@@ -131,11 +135,40 @@ export default function DashboardPage() {
     }
   }
 
+  async function loadInventoryAndOrders(branchId: string) {
+    setInventoryNote(null);
+    setActiveOrders(null);
+    if (!branchId) return;
+    const [levels, orders] = await Promise.allSettled([
+      getBranchStockLevels(branchId),
+      listDirectPOs(branchId),
+    ]);
+    if (levels.status === "fulfilled") {
+      const { summary } = levels.value;
+      const needAttention = summary.out_of_stock_count + summary.critical_count + summary.low_count;
+      setInventoryNote(
+        levels.value.levels.length === 0
+          ? { text: "No items set up yet", status: "neutral" }
+          : needAttention > 0
+            ? { text: `${needAttention} item${needAttention === 1 ? "" : "s"} low or out of stock`, status: "warning" }
+            : { text: "Stock looks good", status: "connected" },
+      );
+    } else {
+      setInventoryNote({ text: "Could not load stock", status: "neutral" });
+    }
+    setActiveOrders(
+      orders.status === "fulfilled"
+        ? orders.value.filter((po) => ACTIVE_PO_STATUSES.has(po.status)).length
+        : null,
+    );
+  }
+
   useEffect(() => {
     setError("");
     void loadLogs(selectedBranchId);
     void loadAvailability(selectedBranchId, availabilityWeekStart);
     void loadWorkforce(selectedBranchId);
+    void loadInventoryAndOrders(selectedBranchId);
   }, [availabilityWeekStart, selectedBranchId]);
 
   function openActionModal(action: StoreStatusAction) {
@@ -286,8 +319,14 @@ export default function DashboardPage() {
               accent="#E8B96A"
               icon={ShoppingCart}
               label="Pending Orders"
-              note="No pending orders"
-              value="0"
+              note={
+                activeOrders === null
+                  ? "Checking orders..."
+                  : activeOrders === 0
+                    ? "No pending orders"
+                    : "Vendor orders not yet received"
+              }
+              value={activeOrders === null ? "–" : String(activeOrders)}
             />
             <StatCard
               accent="#E8B96A"
@@ -307,6 +346,8 @@ export default function DashboardPage() {
           <section className="grid gap-6 xl:grid-cols-[1.1fr_0.9fr]">
             <ActivityTimeline isLoading={isLogsLoading} logs={logs} />
             <QuickActions
+              activeOrders={activeOrders}
+              inventoryNote={inventoryNote}
               isRosterLoading={isWorkforceLoading}
               workforce={workforce}
             />
@@ -731,9 +772,13 @@ function ActivityTimeline({
 
 
 function QuickActions({
+  activeOrders,
+  inventoryNote,
   isRosterLoading,
   workforce,
 }: {
+  activeOrders: number | null;
+  inventoryNote: ModuleNote | null;
   isRosterLoading: boolean;
   workforce: RosterAttendanceResponse | null;
 }) {
@@ -763,14 +808,19 @@ function QuickActions({
     },
     {
       label: "Inventory",
-      note: "Not connected yet",
-      status: "neutral",
+      note: inventoryNote?.text ?? "Checking stock...",
+      status: inventoryNote?.status ?? "neutral",
       path: "/branch-manager/inventory",
     },
     {
       label: "Orders",
-      note: "Not connected yet",
-      status: "neutral",
+      note:
+        activeOrders === null
+          ? "Checking orders..."
+          : activeOrders === 0
+            ? "No open vendor orders"
+            : `${activeOrders} open vendor order${activeOrders === 1 ? "" : "s"}`,
+      status: activeOrders === null ? "neutral" : "connected",
       path: "/branch-manager/orders",
     },
     {
@@ -825,7 +875,11 @@ function ActionContent({
       <p
         className={[
           "mt-2 text-xs font-bold",
-          status === "connected" ? "text-[#27AE60]" : "text-[#F5F5F5]/40",
+          status === "connected"
+            ? "text-[#27AE60]"
+            : status === "warning"
+              ? "text-[#F39C12]"
+              : "text-[#F5F5F5]/40",
         ].join(" ")}
       >
         {note}
@@ -1114,3 +1168,9 @@ function nextMondayIso() {
   monday.setDate(today.getDate() + daysUntilMonday);
   return monday.toISOString().slice(0, 10);
 }
+
+
+type ModuleNote = { text: string; status: "connected" | "warning" | "neutral" };
+
+/** Vendor orders still waiting to be received (the rest are received, closed or cancelled). */
+const ACTIVE_PO_STATUSES = new Set(["DRAFT", "SENT", "INVOICED", "PARTIALLY_RECEIVED"]);
