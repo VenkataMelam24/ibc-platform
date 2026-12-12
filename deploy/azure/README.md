@@ -66,7 +66,7 @@ App settings. These are the secrets, and they live only in Azure:
 SECRET=$(python3 -c 'import secrets;print(secrets.token_urlsafe(48))')
 read -s ANTHROPIC_KEY     # the IBC key from console.anthropic.com
 az webapp config appsettings set -g $RG -n $APP --output none --settings \
-  SCM_DO_BUILD_DURING_DEPLOYMENT=true \
+  SCM_DO_BUILD_DURING_DEPLOYMENT=false \
   APP_ENV=production \
   DATABASE_URL="postgresql+psycopg://ibcadmin:${DBPASS}@${DB}.postgres.database.azure.com:5432/ibc?sslmode=require" \
   SECRET_KEY="$SECRET" \
@@ -85,14 +85,13 @@ invoice OCR is needed.
 
 ## 4. Deploy the code
 
-```bash
-bash deploy/azure/build_bundle.sh
-az webapp deploy -g $RG -n $APP --src-path deploy/azure/out/ibc-azure.zip --type zip
-```
+Push to the `dev` branch: GitHub Actions (`.github/workflows/deploy-azure.yml`) builds the web
+app, installs the Python packages into the zip on Linux/Python 3.13, and deploys it. Azure does no
+build (`SCM_DO_BUILD_DURING_DEPLOYMENT=false`). Do not deploy a zip built on the Mac: its Python
+packages are for macOS.
 
-The first deploy takes a few minutes while Azure installs the Python packages. On every start,
-`scripts/start_azure.sh` runs the DB migrations. It refuses to start if `SECRET_KEY` or
-`DATABASE_URL` is missing.
+On every start, `scripts/start_azure.sh` runs the DB migrations. It refuses to start if
+`SECRET_KEY` or `DATABASE_URL` is missing.
 
 Check it:
 

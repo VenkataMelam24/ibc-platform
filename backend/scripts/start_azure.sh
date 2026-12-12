@@ -14,6 +14,11 @@ if [ -z "${DATABASE_URL:-}" ]; then
   exit 1
 fi
 
+# Packages shipped inside the zip (built in GitHub Actions).
+if [ -d .python_packages/lib/site-packages ]; then
+  export PYTHONPATH="$PWD/.python_packages/lib/site-packages${PYTHONPATH:+:$PYTHONPATH}"
+fi
+
 mkdir -p "${UPLOADS_DIR:-/home/uploads}"
 
 if [ "${RUN_MIGRATIONS_ON_START:-true}" = "true" ]; then

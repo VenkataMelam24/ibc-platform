@@ -20,6 +20,12 @@ cp -R "$ROOT/backend/app" "$ROOT/backend/alembic" "$STAGE/"
 cp "$ROOT/backend/scripts/start_azure.sh" "$ROOT/backend/scripts/create_cloud_admin.py" "$STAGE/scripts/"
 # Azure installs requirements.txt; the cloud list skips the local PaddleOCR stack.
 cp "$ROOT/backend/requirements-cloud.txt" "$STAGE/requirements.txt"
+# CI (Linux, Python 3.13) installs the packages into the zip, so Azure does not build on deploy.
+if [ "${PREBUILD_PYTHON:-0}" = "1" ]; then
+  echo "   installing Python packages into the bundle..."
+  python3 -m pip install --quiet --disable-pip-version-check \
+    -r "$STAGE/requirements.txt" --target "$STAGE/.python_packages/lib/site-packages"
+fi
 find "$STAGE" -name "__pycache__" -type d -prune -exec rm -rf {} +
 find "$STAGE" -name ".DS_Store" -delete
 
