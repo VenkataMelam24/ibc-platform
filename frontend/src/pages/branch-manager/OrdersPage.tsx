@@ -1,6 +1,7 @@
 import {
   Eye,
   FileText,
+  Mail,
   Package,
   PackageCheck,
   RefreshCw,
@@ -9,13 +10,14 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 
 import { useBranchManager } from "../../layouts/BranchManagerLayout";
 import { cancelInventoryOrder, getBranchInventoryOrders } from "../../services/inventoryService";
 import { closePurchaseOrder } from "../../services/stockService";
 import {
   downloadDirectPOPdf,
+  emailDirectPOToVendor,
   getBranchVendorPurchaseOrder,
   getBranchVendorReceivingLabelData,
   getBranchVendorReceivingSession,
@@ -381,6 +383,9 @@ function VendorPOOrders({
   const [error, setError] = useState("");
   const [activeTab, setActiveTab] = useState<OrdersTab>("ACTIVE");
   const [selectedPOId, setSelectedPOId] = useState<string | null>(null);
+  // Set by the cart after submitting: which orders were emailed to vendors.
+  const location = useLocation();
+  const submitNotice = (location.state as { notice?: string; emailNotes?: string[] } | null) ?? null;
 
   async function loadPOs() {
     if (!selectedBranchId) {
@@ -485,6 +490,17 @@ function VendorPOOrders({
         </button>
       </div>
 
+      {submitNotice?.notice ? (
+        <section className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-900" role="status">
+          {submitNotice.notice}
+          {submitNotice.emailNotes?.length ? (
+            <ul className="mt-2 list-disc space-y-0.5 pl-5 font-semibold text-amber-800">
+              {submitNotice.emailNotes.map((line) => <li key={line}>{line}</li>)}
+            </ul>
+          ) : null}
+        </section>
+      ) : null}
+
       {error ? (
         <div className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-sm font-bold text-red-700">
           {error}
@@ -562,6 +578,17 @@ function VendorPOOrders({
                     </td>
                     <td className="px-4 py-4 text-sm font-bold text-gray-800">
                       {po.vendor_name}
+                      {po._source === "direct" ? (
+                        <span
+                          className={[
+                            "mt-0.5 flex items-center gap-1 text-xs font-semibold",
+                            po.vendor_emailed_at ? "text-[#166534]" : "text-amber-700",
+                          ].join(" ")}
+                        >
+                          <Mail size={12} aria-hidden />
+                          {po.vendor_emailed_at ? `Emailed ${formatDateTime(po.vendor_emailed_at)}` : "Not emailed"}
+                        </span>
+                      ) : null}
                     </td>
                     <td className="px-4 py-4">
                       <VendorPOStatusBadge status={po.status} />
@@ -628,6 +655,7 @@ function VendorPODetailDrawer({
   const [invoices, setInvoices] = useState<DirectInvoiceSummary[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isDownloading, setIsDownloading] = useState(false);
+  const [isEmailing, setIsEmailing] = useState(false);
   const [isReceiveWizardOpen, setIsReceiveWizardOpen] = useState(false);
   const [initialReceivingSession, setInitialReceivingSession] = useState<WarehouseVendorReceivingSessionRead | null>(null);
   const [error, setError] = useState("");
@@ -714,6 +742,26 @@ function VendorPODetailDrawer({
       setError(caughtError instanceof Error ? caughtError.message : "Unable to close the order.");
     } finally {
       setIsSavingClose(false);
+    }
+  }
+
+  async function handleEmailVendor() {
+    setIsEmailing(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await emailDirectPOToVendor(branchId, poId);
+      setPO(await getBranchVendorPurchaseOrder(branchId, poId));
+      if (result.vendor_emailed) {
+        setNotice("Emailed to the vendor with the PDF. You got a copy.");
+        onOrderUpdated();
+      } else {
+        setError(result.vendor_email_note ?? "The email could not be sent.");
+      }
+    } catch (caughtError) {
+      setError(caughtError instanceof Error ? caughtError.message : "The email could not be sent.");
+    } finally {
+      setIsEmailing(false);
     }
   }
 
@@ -1027,6 +1075,17 @@ function VendorPODetailDrawer({
                   <FileText size={16} />
                   {isDownloading ? "Downloading..." : "Download PDF"}
                 </button>
+                {po.status !== "CANCELLED" && po.status !== "CLOSED" ? (
+                  <button
+                    className="btn btn-secondary"
+                    disabled={isEmailing}
+                    type="button"
+                    onClick={() => void handleEmailVendor()}
+                  >
+                    <Mail size={16} />
+                    {isEmailing ? "Sending..." : po.vendor_emailed_at ? "Resend email" : "Email to vendor"}
+                  </button>
+                ) : null}
                 {canReceive ? (
                   <button
                     className="btn btn-primary"

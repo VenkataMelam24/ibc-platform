@@ -256,6 +256,7 @@ from app.schemas.inventory import (
     ReceiveVendorPOResponse,
     MarkVendorSessionLabelsPrintedResponse,
     CreateBranchVendorPOFromCartResponse,
+    EmailVendorPOResponse,
 )
 from app.services.notification_service import (
     create_notification_with_recipients,
@@ -2273,12 +2274,81 @@ def create_branch_vendor_po_from_cart(
             detail="Could not create branch vendor purchase order. Please try again.",
         ) from exc
 
+    emailed, email_note = email_vendor_purchase_order(db, actor_user, po.id)
     po = _get_warehouse_vendor_purchase_order_or_404(db, po.id)
     db.refresh(cart)
     return CreateBranchVendorPOFromCartResponse(
-        message=f"Branch vendor PO {po.po_number} created.",
+        message=(
+            f"Branch vendor PO {po.po_number} created and emailed to {po.vendor_emailed_to}."
+            if emailed
+            else f"Branch vendor PO {po.po_number} created."
+        ),
         purchase_order=_warehouse_vendor_po_read(po, include_items=True),
         cart=_replenishment_cart_read(cart),
+        vendor_emailed=emailed,
+        vendor_email_note=email_note,
+    )
+
+
+def email_vendor_purchase_order(db: Session, actor_user: User, po_id: UUID) -> tuple[bool, str | None]:
+    """Email a branch PO to its vendor with the PDF attached (the manager gets a copy, replies go
+    to them). Returns (emailed, why not). Never raises for mail problems: the PO stays valid and
+    the manager can download the PDF or resend."""
+    from app.services.email_service import email_enabled, send_purchase_order_email
+
+    po = _get_warehouse_vendor_purchase_order_or_404(db, po_id)
+    vendor = po.vendor
+    vendor_email = (vendor.email or "").strip() if vendor else ""
+    if not vendor_email:
+        return False, "This vendor has no email address. Add it in Vendors, or download the PDF and send it yourself."
+    if not email_enabled():
+        return False, "Email is not set up on this server. Download the PDF and send it yourself."
+    pdf = generate_vendor_po_pdf(db, actor_user, po.id)
+    branch = po.branch
+    lines = [
+        (
+            item.display_name_snapshot or item.product_name_snapshot,
+            item.pack_type_snapshot or "",
+            int(item.quantity),
+        )
+        for item in sorted(po.items, key=lambda line: line.product_name_snapshot or "")
+    ]
+    sent = send_purchase_order_email(
+        to=vendor_email,
+        vendor_name=vendor.vendor_name,
+        po_number=po.po_number,
+        branch_name=branch.name if branch else "branch",
+        branch_address=getattr(branch, "address", None) if branch else None,
+        manager_name=actor_user.full_name,
+        manager_email=actor_user.email,
+        manager_phone=actor_user.phone,
+        lines=lines,
+        total=f"{po.currency} {Decimal(po.total_value):.2f}",
+        pdf=pdf,
+    )
+    if not sent:
+        return False, f"The email to {vendor_email} could not be sent. Try Resend email, or download the PDF."
+    po.vendor_emailed_at = datetime.now(timezone.utc)
+    po.vendor_emailed_to = vendor_email
+    db.commit()
+    return True, None
+
+
+def resend_branch_vendor_po_email(
+    db: Session, actor_user: User, branch_id: UUID, po_id: UUID
+) -> EmailVendorPOResponse:
+    _ensure_branch_manager_assigned_to_branch(db, actor_user, branch_id)
+    po = _get_warehouse_vendor_purchase_order_or_404(db, po_id)
+    if po.branch_id != branch_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Purchase order not found for this branch.")
+    if po.status in (WarehouseVendorPOStatus.CANCELLED.value, WarehouseVendorPOStatus.CLOSED.value):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"A {po.status.lower()} order is not emailed.")
+    emailed, note = email_vendor_purchase_order(db, actor_user, po.id)
+    po = _get_warehouse_vendor_purchase_order_or_404(db, po.id)
+    return EmailVendorPOResponse(
+        vendor_emailed=emailed,
+        vendor_email_note=note,
+        purchase_order=_warehouse_vendor_po_read(po, include_items=True),
     )
 
 
@@ -6641,6 +6711,18 @@ def _submit_replenishment_cart_to_direct_vendors(
             detail="Could not create direct vendor purchase orders. Please try again.",
         ) from exc
 
+    # Email each order to its vendor with the PDF (the manager gets a copy). A mail problem never
+    # undoes the orders: the manager sees which ones were not emailed and can resend or download.
+    email_notes: list[str] = []
+    emailed_count = 0
+    for po_id in created_ids:
+        emailed, note = email_vendor_purchase_order(db, actor_user, po_id)
+        if emailed:
+            emailed_count += 1
+        elif note:
+            po_number = _get_warehouse_vendor_purchase_order_or_404(db, po_id).po_number
+            email_notes.append(f"{po_number}: {note}")
+
     purchase_orders = [
         _warehouse_vendor_po_read(
             _get_warehouse_vendor_purchase_order_or_404(db, po_id),
@@ -6649,11 +6731,15 @@ def _submit_replenishment_cart_to_direct_vendors(
         for po_id in created_ids
     ]
     refreshed_cart = _get_replenishment_cart_or_404(db, cart.id)
+    message = f"Created {len(purchase_orders)} vendor order(s) using the lowest active prices."
+    if emailed_count:
+        message += f" {emailed_count} emailed to the vendor with the PDF."
     return SubmitReplenishmentCartResponse(
         order=None,
         direct_purchase_orders=purchase_orders,
         cart=_replenishment_cart_read(refreshed_cart),
-        message=f"Created {len(purchase_orders)} direct vendor purchase order(s) using the lowest active prices.",
+        message=message,
+        vendor_email_notes=email_notes,
     )
 
 
@@ -10633,6 +10719,8 @@ def _warehouse_vendor_po_read(
         updated_at=purchase_order.updated_at,
         submitted_at=purchase_order.submitted_at,
         closed_at=purchase_order.closed_at,
+        vendor_emailed_at=purchase_order.vendor_emailed_at,
+        vendor_emailed_to=purchase_order.vendor_emailed_to,
         receiving_work_status=workflow["receiving_work_status"],
         next_action=workflow["next_action"],
         has_pending_labels=workflow["has_pending_labels"],

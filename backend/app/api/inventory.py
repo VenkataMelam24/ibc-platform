@@ -8,6 +8,7 @@ from app.api.deps import get_db, require_roles, require_warehouse_setup_access
 from app.models.user import User, UserRole
 from app.services.app_settings_service import is_warehouse_enabled
 from app.schemas.inventory import (
+    EmailVendorPOResponse,
     BarcodePrintRead,
     AddOnboardingItemToCartResponse,
     AddWarehouseProcurementCartItemRequest,
@@ -135,6 +136,7 @@ from app.schemas.inventory import (
     AddItemToBranchCartResponse,
 )
 from app.services.inventory_service import (
+    resend_branch_vendor_po_email,
     bulk_update_replenishment_cart,
     cancel_inventory_order,
     cancel_stock_scan_session,
@@ -1227,6 +1229,20 @@ def get_branch_procurement_purchase_order(
     current_user: User = Depends(require_roles(UserRole.BRANCH_MANAGER)),
 ) -> WarehouseVendorPORead:
     return get_branch_vendor_purchase_order(db, current_user, branch_id, po_id)
+
+
+@router.post(
+    "/branch-procurement/{branch_id}/purchase-orders/{po_id}/email",
+    response_model=EmailVendorPOResponse,
+)
+def email_branch_procurement_purchase_order(
+    branch_id: UUID,
+    po_id: UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles(UserRole.BRANCH_MANAGER)),
+) -> EmailVendorPOResponse:
+    """Email (or re-email) the PO with its PDF to the vendor; the manager gets a copy."""
+    return resend_branch_vendor_po_email(db, current_user, branch_id, po_id)
 
 
 @router.get("/branch-procurement/{branch_id}/purchase-orders/{po_id}/pdf")

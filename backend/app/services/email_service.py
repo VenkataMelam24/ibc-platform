@@ -35,9 +35,18 @@ def codes_on_screen() -> bool:
     return not email_enabled() and settings.APP_ENV.lower() != "production"
 
 
-def send_email(to: str, subject: str, text: str, html: str | None = None) -> bool:
+def send_email(
+    to: str,
+    subject: str,
+    text: str,
+    html: str | None = None,
+    *,
+    cc: list[str] | None = None,
+    reply_to: str | None = None,
+    attachments: list[tuple[str, bytes, str]] | None = None,
+) -> bool:
     """Send one email. Returns False (and logs why) instead of raising, so a mail problem never
-    breaks the action that triggered it."""
+    breaks the action that triggered it. `attachments` are (filename, bytes, mime type)."""
     if not email_enabled():
         log.info("Email is not set up; not sending %r to %s", subject, to)
         return False
@@ -45,10 +54,18 @@ def send_email(to: str, subject: str, text: str, html: str | None = None) -> boo
     message["Subject"] = subject
     message["From"] = formataddr((settings.SMTP_FROM_NAME, settings.SMTP_FROM_EMAIL or settings.SMTP_USERNAME))
     message["To"] = to
+    cc = [address for address in (cc or []) if address and address.lower() != to.lower()]
+    if cc:
+        message["Cc"] = ", ".join(cc)
+    if reply_to:
+        message["Reply-To"] = reply_to
     message["Message-ID"] = make_msgid(domain=(settings.SMTP_FROM_EMAIL or settings.SMTP_USERNAME).split("@")[-1])
     message.set_content(text)
     if html:
         message.add_alternative(html, subtype="html")
+    for filename, content, mime in attachments or []:
+        maintype, _, subtype = mime.partition("/")
+        message.add_attachment(content, maintype=maintype, subtype=subtype or "octet-stream", filename=filename)
     try:
         with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=20) as smtp:
             # certifi's CA list: python.org builds on macOS ship without one.
@@ -148,3 +165,61 @@ def send_password_reset_email(*, to: str, full_name: str, otp: str, link: str, m
         f"ignore this email; your password stays the same.</p>",
     )
     send_email_in_background(to, subject, text, html)
+
+
+def send_purchase_order_email(
+    *,
+    to: str,
+    vendor_name: str,
+    po_number: str,
+    branch_name: str,
+    branch_address: str | None,
+    manager_name: str,
+    manager_email: str | None,
+    manager_phone: str | None,
+    lines: list[tuple[str, str, int]],
+    total: str,
+    pdf: bytes,
+) -> bool:
+    """A branch's purchase order to its vendor, PDF attached. The branch manager gets a copy, and
+    replies go to them."""
+    subject = f"Purchase Order {po_number} from IBC {branch_name}"
+    contact = ", ".join(part for part in (manager_name, manager_phone, manager_email) if part)
+    line_text = "\n".join(f"- {qty} x {name} ({pack})" for name, pack, qty in lines)
+    text = (
+        f"Hello {vendor_name},\n\n"
+        f"Please find our purchase order {po_number} attached.\n\n"
+        f"{line_text}\n\nTotal: {total}\n\n"
+        f"Deliver to: IBC {branch_name}{', ' + branch_address if branch_address else ''}\n"
+        f"Contact: {contact}\n\n"
+        f"Please reply to this email to confirm the order and the delivery date.\n\n"
+        f"Thank you,\nIBC {branch_name}\n"
+    )
+    rows = "".join(
+        f'<tr><td style="padding:6px 8px;border-bottom:1px solid #eee">{escape(name)}'
+        f'<br><span style="color:#6b7280;font-size:12px">{escape(pack)}</span></td>'
+        f'<td style="padding:6px 8px;border-bottom:1px solid #eee;text-align:right;font-weight:bold">{qty}</td></tr>'
+        for name, pack, qty in lines
+    )
+    html = _layout(
+        f"Purchase Order {po_number}",
+        f"<p>Hello {escape(vendor_name)},</p>"
+        f"<p>Please find our purchase order attached (PDF).</p>"
+        f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="font-size:14px;margin:12px 0">'
+        f'<tr><th style="text-align:left;padding:6px 8px;color:#6b7280;font-size:12px">Item</th>'
+        f'<th style="text-align:right;padding:6px 8px;color:#6b7280;font-size:12px">Packs</th></tr>{rows}</table>'
+        f"<p><strong>Total:</strong> {escape(total)}</p>"
+        f"<p><strong>Deliver to:</strong> IBC {escape(branch_name)}"
+        f"{'<br>' + escape(branch_address) if branch_address else ''}</p>"
+        f"<p><strong>Contact:</strong> {escape(contact)}</p>"
+        f'<p style="font-size:14px;color:#4b5563">Please reply to this email to confirm the order and the delivery date.</p>',
+    )
+    return send_email(
+        to,
+        subject,
+        text,
+        html,
+        cc=[manager_email] if manager_email else None,
+        reply_to=manager_email,
+        attachments=[(f"{po_number}.pdf", pdf, "application/pdf")],
+    )

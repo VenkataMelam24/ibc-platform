@@ -84,10 +84,11 @@ const navigationGroups: Array<{
   {
     label: "Operations",
     items: [
-      { icon: CalendarDays, label: "Roster", path: "/super-admin/roster" },
-      { icon: History, label: "Operations History", path: "/super-admin/operations-history" },
-      { icon: ClipboardCheck, label: "Audit Reports", path: "/super-admin/audits" },
+      { icon: TrendingUp, label: "Sales", path: "/super-admin/sales" },
       { icon: Package, label: "Inventory", path: "/super-admin/inventory" },
+      { icon: History, label: "Operations History", path: "/super-admin/operations-history" },
+      { icon: CalendarDays, label: "Roster", path: "/super-admin/roster" },
+      { icon: ClipboardCheck, label: "Audit Reports", path: "/super-admin/audits" },
       { icon: PackagePlus, label: "Receive Delivery", path: "/super-admin/inventory/receive" },
       { icon: ListOrdered, label: "Stock Log", path: STOCK_LOG_PATH },
       { icon: ClipboardList, label: "Branch Orders", path: "/super-admin/inventory/orders" },
@@ -96,7 +97,6 @@ const navigationGroups: Array<{
         label: "Consumption Reversal",
         path: "/super-admin/inventory/consumption-reversal",
       },
-      { icon: TrendingUp, label: "Sales", path: "/super-admin/sales" },
       { icon: Wallet, label: "Payroll", path: "/super-admin/payroll" },
       { icon: ScrollText, label: "Audit Logs", path: "/super-admin/audit-logs" },
       { icon: BarChart3, label: "Reports", path: "/super-admin/reports" },

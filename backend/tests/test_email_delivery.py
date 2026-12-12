@@ -52,6 +52,35 @@ class CodesOnScreenTests(unittest.TestCase):
         self.assertNotIn("<b>Eve</b>", html)
 
 
+    def test_purchase_order_email_has_pdf_copy_and_reply_to(self) -> None:
+        sent = []
+
+        class FakeSMTP:
+            def __init__(self, *a, **k): pass
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def starttls(self, **k): pass
+            def login(self, *a): pass
+            def send_message(self, msg): sent.append(msg)
+
+        with patch.multiple(settings, SMTP_USERNAME="ibc@example.com", SMTP_PASSWORD="pw"), patch("smtplib.SMTP", FakeSMTP):
+            ok = email_service.send_purchase_order_email(
+                to="vendor@example.com", vendor_name="Spice Co", po_number="BPO-1", branch_name="Charlottenburg",
+                branch_address="Main St 1", manager_name="Riaz", manager_email="riaz@ibc.com", manager_phone=None,
+                lines=[("Basmati", "10 KG Bag", 2)], total="EUR 51.00", pdf=b"%PDF-1.4 test",
+            )
+        self.assertTrue(ok)
+        msg = sent[0]
+        self.assertEqual(msg["To"], "vendor@example.com")
+        self.assertEqual(msg["Cc"], "riaz@ibc.com")
+        self.assertEqual(msg["Reply-To"], "riaz@ibc.com")
+        self.assertIn("BPO-1", msg["Subject"])
+        [attachment] = list(msg.iter_attachments())
+        self.assertEqual(attachment.get_filename(), "BPO-1.pdf")
+        self.assertEqual(attachment.get_content_type(), "application/pdf")
+        self.assertEqual(attachment.get_payload(decode=True), b"%PDF-1.4 test")
+
+
 @unittest.skipUnless(_database_available(), "local Postgres not available")
 class EmailDeliveryDbTests(unittest.TestCase):
     def setUp(self) -> None:

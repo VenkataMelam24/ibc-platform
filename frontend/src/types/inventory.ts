@@ -588,6 +588,8 @@ export type WarehouseVendorPO = {
   updated_at: string;
   submitted_at?: string | null;
   closed_at?: string | null;
+  vendor_emailed_at?: string | null;
+  vendor_emailed_to?: string | null;
   receiving_work_status?: string | null;
   next_action?: "receive_delivery" | "receive_remaining" | "resolve_issues" | "confirm_labels" | "view_only" | string | null;
   has_pending_labels?: boolean;
@@ -1635,6 +1637,8 @@ export type SubmitReplenishmentCartResponse = {
   direct_purchase_orders?: WarehouseVendorPO[];
   cart: BranchReplenishmentCart;
   message: string;
+  /** Orders that could not be emailed to their vendor, and why. */
+  vendor_email_notes?: string[];
 };
 
 export type InventoryOrderListParams = {

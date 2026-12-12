@@ -45,6 +45,8 @@ export interface DirectPOSummary {
   created_at: string;
   updated_at?: string;
   closed_at?: string | null;
+  vendor_emailed_at?: string | null;
+  vendor_emailed_to?: string | null;
   receiving_events?: Array<{
     received_at: string;
   }>;
@@ -560,4 +562,12 @@ export async function markSessionLabelsPrinted(
     `${base(branchId)}/receiving-sessions/${sessionId}/labels-printed`,
     { method: "POST" },
   );
+}
+
+/** Email (or re-email) the PO with its PDF to the vendor; the branch manager gets a copy. */
+export async function emailDirectPOToVendor(
+  branchId: string,
+  poId: string,
+): Promise<{ vendor_emailed: boolean; vendor_email_note: string | null }> {
+  return request(`${base(branchId)}/purchase-orders/${poId}/email`, { method: "POST" });
 }

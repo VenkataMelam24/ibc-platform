@@ -577,6 +577,9 @@ class WarehouseVendorPurchaseOrder(TimestampMixin, Base):
         nullable=True,
         index=True,
     )
+    # When the PO was last emailed to the vendor (with the PDF), and to which address.
+    vendor_emailed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    vendor_emailed_to: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
     vendor = relationship("InventoryVendor", back_populates="vendor_purchase_orders")
     branch = relationship("Branch", foreign_keys=[branch_id])

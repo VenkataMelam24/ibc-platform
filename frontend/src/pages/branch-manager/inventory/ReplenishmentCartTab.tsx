@@ -252,7 +252,9 @@ export default function ReplenishmentCartTab({
         response.message || "Order submitted successfully.",
       );
       if (!warehouseEnabled && response.direct_purchase_orders?.length) {
-        for (const purchaseOrder of response.direct_purchase_orders) {
+        // Emailed orders went to the vendor with the PDF; download only the ones that were not,
+        // so the manager can send those themselves.
+        for (const purchaseOrder of response.direct_purchase_orders.filter((po) => !po.vendor_emailed_at)) {
           const blob = await downloadDirectPOPdf(branchId, purchaseOrder.id);
           const url = URL.createObjectURL(blob);
           const anchor = document.createElement("a");
@@ -264,7 +266,9 @@ export default function ReplenishmentCartTab({
       }
       setSubmitNotes("");
       setIsSubmitModalOpen(false);
-      navigate("/branch-manager/orders");
+      navigate("/branch-manager/orders", {
+        state: { notice: response.message, emailNotes: response.vendor_email_notes ?? [] },
+      });
     } catch (caughtError) {
       setError(toCartError(
         caughtError,

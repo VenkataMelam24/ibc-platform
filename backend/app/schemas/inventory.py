@@ -806,6 +806,8 @@ class WarehouseVendorPORead(BaseModel):
     updated_at: datetime
     submitted_at: datetime | None = None
     closed_at: datetime | None = None
+    vendor_emailed_at: datetime | None = None
+    vendor_emailed_to: str | None = None
     receiving_work_status: str | None = None
     next_action: str | None = None
     has_pending_labels: bool = False
@@ -1830,6 +1832,8 @@ class SubmitReplenishmentCartResponse(BaseModel):
     direct_purchase_orders: list[WarehouseVendorPORead] = Field(default_factory=list)
     cart: BranchReplenishmentCartRead
     message: str
+    # Orders that could not be emailed to their vendor, and why (no address, mail failed).
+    vendor_email_notes: list[str] = Field(default_factory=list)
 
 
 class InventoryOrderListResponse(BaseModel):
@@ -2092,3 +2096,12 @@ class CreateBranchVendorPOFromCartResponse(BaseModel):
     message: str
     purchase_order: WarehouseVendorPORead
     cart: BranchReplenishmentCartRead
+    vendor_emailed: bool = False
+    # Why it was not emailed (no address, mail failed), for the manager to act on.
+    vendor_email_note: str | None = None
+
+
+class EmailVendorPOResponse(BaseModel):
+    vendor_emailed: bool
+    vendor_email_note: str | None = None
+    purchase_order: WarehouseVendorPORead
