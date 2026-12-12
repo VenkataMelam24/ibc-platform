@@ -19,7 +19,8 @@ export default function ForgotPasswordPage() {
   const { isAuthenticated, isLoading: isAuthLoading, user } = useAuth();
   const [searchParams] = useSearchParams();
   const resetToken = useMemo(() => searchParams.get("token"), [searchParams]);
-  const [step, setStep] = useState<ResetStep>("request");
+  // Opened from the reset email: the code is already in their inbox, so start at "enter the code".
+  const [step, setStep] = useState<ResetStep>(() => (searchParams.get("token") ? "verify" : "request"));
   const [email, setEmail] = useState("");
   const [otp, setOtp] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -162,7 +163,7 @@ export default function ForgotPasswordPage() {
               </p>
               {resetToken ? (
                 <p className="mt-2 rounded-md border border-amber-200/15 bg-amber-300/10 px-3 py-2 text-xs text-amber-100">
-                  Reset link detected. Enter your email and OTP to continue.
+                  Enter your email and the 6-digit code from the email.
                 </p>
               ) : null}
             </div>

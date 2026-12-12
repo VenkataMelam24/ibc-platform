@@ -85,6 +85,7 @@ class UserInviteResponse(BaseModel):
     invite_link: str
     otp: str
     invite_expires_at: datetime
+    email_sent: bool = False  # the invite was emailed to the user
 
 
 class UserInviteVerifyRequest(BaseModel):

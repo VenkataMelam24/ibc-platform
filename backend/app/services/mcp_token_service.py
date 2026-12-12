@@ -76,6 +76,8 @@ def resolve_mcp_token(db: Session, token: str, kind: str = CLAUDE) -> User | Non
     )
     if row is None:
         return None
+    if row.expires_at is not None and row.expires_at <= datetime.now(UTC):
+        return None
     user = db.get(User, row.user_id)
     if user is None or not user.is_active or user.status != UserStatus.ACTIVE or not _kind_allowed(user, kind):
         return None

@@ -246,8 +246,15 @@ export default function HireRequestsPage() {
               {inviteResult ? (
                 <section className="mt-5 rounded-xl border border-[#27AE60]/25 bg-[#27AE60]/10 p-4">
                   <h3 className="font-extrabold text-gray-950">
-                    Development Invite
+                    {inviteResult.email_sent
+                      ? `Invite emailed to ${selectedRequest.candidate_email}`
+                      : "Invite created"}
                   </h3>
+                  <p className="mt-1 text-sm text-gray-700">
+                    {inviteResult.email_sent
+                      ? "If it does not arrive (check spam), share these details with them yourself."
+                      : "The invite email could not be sent. Share these details with them yourself."}
+                  </p>
                   {inviteResult.invite_link ? (
                     <CopyRow label="Invite Link" value={inviteResult.invite_link} />
                   ) : null}

@@ -40,6 +40,7 @@ import InventoryOrdersPage from "./pages/inventory/InventoryOrdersPage";
 import InventoryPackingPage from "./pages/inventory/InventoryPackingPage";
 import ReceiveDeliveryPage from "./pages/inventory/ReceiveDeliveryPage";
 import LoginPage from "./pages/LoginPage";
+import OAuthConsentPage from "./pages/OAuthConsentPage";
 import OperationsManagerLayout from "./layouts/OperationsManagerLayout";
 import OperationsManagerAuditPage from "./pages/operations-manager/AuditPage";
 import OperationsManagerBranchDetailPage from "./pages/operations-manager/BranchDetailPage";
@@ -86,6 +87,7 @@ export default function App() {
       <Route path="/accept-invite" element={<AcceptInvitePage />} />
       <Route path="/attendance/scan/:token" element={<AttendanceScanPage />} />
       <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+      <Route path="/oauth/consent" element={<OAuthConsentPage />} />
 
       <Route element={<ProtectedRoute role={["SUPER_ADMIN", "IBC_ADMIN"]} />}>
         <Route path="/super-admin" element={<SuperAdminDashboard />} />

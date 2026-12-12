@@ -74,4 +74,5 @@ export type CreateAccountResponse = {
   invite_link: string | null;
   otp: string | null;
   created_user_id: string | null;
+  email_sent: boolean;
 };

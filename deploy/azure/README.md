@@ -10,8 +10,17 @@ https://<APP>.azurewebsites.net/api/...     -> API
 https://<APP>.azurewebsites.net/alexa/skill -> Alexa skill endpoint
 ```
 
-Not public on Azure: `/mcp` (Claude) and `/alexa/mcp`. Their host check accepts only
-localhost, and `MCP_ALLOWED_HOSTS` is not set on Azure.
+`/mcp` (Claude) and `/alexa/mcp` answer only hosts listed in `MCP_ALLOWED_HOSTS`. Leave it unset
+to keep them closed. To let users add IBC to claude.ai / Claude Desktop (OAuth sign-in, see
+`docs/MCP_AND_CLOUD.md`), set it to the app host:
+
+```bash
+az webapp config appsettings set -g $RG -n $APP --output none --settings \
+  MCP_ALLOWED_HOSTS="${APP}.azurewebsites.net"
+```
+
+The OAuth endpoints (`/authorize`, `/token`, `/register`, `/.well-known/...`) use
+`FRONTEND_BASE_URL` as their public address, so nothing else needs setting.
 
 ## 0. One-time setup on the laptop
 
@@ -82,6 +91,20 @@ az webapp config appsettings set -g $RG -n $APP --output none --settings \
 
 `--output none` keeps the values out of the terminal. Add `OCR_SPACE_API_KEY` the same way if
 invoice OCR is needed.
+
+Email (invites and password reset codes go out from the IBC Gmail with an app password). Type the
+app password only in your own terminal:
+
+```bash
+read -s SMTP_PASS         # the Gmail app password
+az webapp config appsettings set -g $RG -n $APP --output none --settings \
+  SMTP_USERNAME=theindianbiryanicompany@gmail.com \
+  SMTP_PASSWORD="$SMTP_PASS"
+```
+
+Without these, invites still show the link and code to the admin, but **forgot password sends
+nothing** (with `APP_ENV=production` the code is never shown on screen, so nobody can reset
+someone else's password).
 
 ## 4. Deploy the code
 

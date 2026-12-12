@@ -17,11 +17,14 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import HTTPException
+from mcp.server.auth.routes import build_resource_metadata_url, create_auth_routes, create_protected_resource_routes
 from mcp.server.fastmcp import FastMCP
+from pydantic import AnyHttpUrl
 from mcp.server.fastmcp.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from sqlalchemy import or_, select
 from starlette.responses import JSONResponse
+from starlette.routing import Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.core.config import settings
@@ -51,6 +54,13 @@ from app.schemas.stock import (
 from app.services import stock_transfer_service as transfers
 from app.services.stock_delivery_service import confirm_delivery as confirm_delivery_service
 from app.services.stock_delivery_service import list_pending_deliveries as list_pending_deliveries_service
+from app.services.mcp_oauth_service import (
+    REGISTRATION_OPTIONS,
+    REVOCATION_OPTIONS,
+    SCOPE,
+    IbcOAuthProvider,
+    resource_url,
+)
 from app.services.mcp_token_service import ALEXA, CLAUDE, resolve_mcp_token
 from app.services.stock_ledger_service import StockLocation, get_stock_balance
 from app.services.stock_recon_service import list_recon_items, submit_count as submit_count_service
@@ -802,10 +812,14 @@ class McpBearerAuth:
                 user_id = user.id if user else None
         if user_id is None:
             what = "IBC Alexa token" if self.kind == ALEXA else "IBC Claude token (Claude access must be on)"
+            challenge = 'Bearer error="invalid_token"'
+            if self.kind == CLAUDE:
+                # Tells claude.ai / Claude Desktop where to start the OAuth sign-in (RFC 9728).
+                challenge += f', resource_metadata="{build_resource_metadata_url(AnyHttpUrl(resource_url()))}"'
             response = JSONResponse(
                 {"error": "invalid_token", "detail": f"Send Authorization: Bearer <{what}>."},
                 status_code=401,
-                headers={"WWW-Authenticate": "Bearer"},
+                headers={"WWW-Authenticate": challenge},
             )
             await response(scope, receive, send)
             return
@@ -818,6 +832,33 @@ class McpBearerAuth:
 
 def build_mcp_asgi_app() -> ASGIApp:
     return McpBearerAuth(mcp.streamable_http_app())
+
+
+def build_oauth_routes() -> list:
+    """OAuth endpoints for the Claude connector sign-in, served at the root of the API host."""
+    issuer = AnyHttpUrl(settings.mcp_public_base_url)
+    resource_routes = create_protected_resource_routes(
+        resource_url=AnyHttpUrl(resource_url()),
+        authorization_servers=[issuer],
+        scopes_supported=[SCOPE],
+        resource_name="IBC Operations",
+    )
+    # Some clients look for the metadata without the /mcp suffix; serve it there as well.
+    root_alias = Route(
+        "/.well-known/oauth-protected-resource",
+        endpoint=resource_routes[0].endpoint,
+        methods=["GET", "OPTIONS"],
+    )
+    return [
+        *create_auth_routes(
+            IbcOAuthProvider(),
+            issuer_url=issuer,
+            client_registration_options=REGISTRATION_OPTIONS,
+            revocation_options=REVOCATION_OPTIONS,
+        ),
+        *resource_routes,
+        root_alias,
+    ]
 
 
 # ---------------------------------------------------------------------------

@@ -4,6 +4,7 @@ import Cropper, { type Area } from "react-easy-crop";
 import "react-easy-crop/react-easy-crop.css";
 
 import ConnectAlexaCard from "../../components/alexa/ConnectAlexaCard";
+import ConnectClaudeCard from "../../components/claude/ConnectClaudeCard";
 import AvatarInitials from "../../components/ui/AvatarInitials";
 import { useAuth } from "../../services/AuthContext";
 import {
@@ -304,6 +305,8 @@ export default function MyProfilePage() {
       </section>
 
       <ConnectAlexaCard />
+
+      <ConnectClaudeCard />
 
       <form
         className="rounded-3xl border border-gray-200 bg-white p-5 shadow-sm"

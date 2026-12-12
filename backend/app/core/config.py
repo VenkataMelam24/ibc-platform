@@ -65,6 +65,14 @@ class Settings(BaseSettings):
     ALEXA_SKILL_ID: str = ""  # amzn1.ask.skill...; requests from any other skill are refused
     ALEXA_VERIFY_SIGNATURE: bool = True  # only turn off for local tests, never when public
     ANTHROPIC_API_KEY: str = ""  # set in .env; never in code
+    # Email (invites, password reset). Gmail: smtp.gmail.com:587 with an app password. Set the
+    # username and password in .env / the host's settings, never in code.
+    SMTP_HOST: str = "smtp.gmail.com"
+    SMTP_PORT: int = 587
+    SMTP_USERNAME: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_FROM_EMAIL: str = ""  # empty: SMTP_USERNAME
+    SMTP_FROM_NAME: str = "IBC - Indian Biryani Company"
     ALEXA_MODEL: str = "claude-opus-5-5"
     ALEXA_EFFORT: str = "low"  # Alexa waits ~8 s for an answer, so keep thinking short
     # Host header values the MCP endpoint (/mcp) accepts. Add the public host when deployed,
@@ -74,6 +82,21 @@ class Settings(BaseSettings):
         "localhost:*",
         "[::1]:*",
     ]
+    # Public base URL of this API, used for the OAuth sign-in that claude.ai and Claude Desktop
+    # connectors need (issuer, /authorize, /token, and the /mcp resource). Empty: FRONTEND_BASE_URL
+    # when the API also serves the web app (Azure), else http://localhost:8000.
+    MCP_PUBLIC_URL: str = ""
+    # How long an OAuth access token lasts; the client refreshes it with its refresh token.
+    MCP_OAUTH_ACCESS_TOKEN_MINUTES: int = 60
+    MCP_OAUTH_REFRESH_TOKEN_DAYS: int = 30
+
+    @property
+    def mcp_public_base_url(self) -> str:
+        if self.MCP_PUBLIC_URL:
+            return self.MCP_PUBLIC_URL.rstrip("/")
+        if self.FRONTEND_DIST_DIR is not None:
+            return self.FRONTEND_BASE_URL.rstrip("/")
+        return "http://localhost:8000"
 
     @field_validator("CORS_ORIGINS", "MCP_ALLOWED_HOSTS", mode="before")
     @classmethod

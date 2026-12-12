@@ -251,6 +251,7 @@ def create_staff_account_from_hire_request(
         invite_link=invite_response.invite_link,
         otp=invite_response.otp,
         created_user_id=invite_response.user.id,
+        email_sent=invite_response.email_sent,
     )
 
 

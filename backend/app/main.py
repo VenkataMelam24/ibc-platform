@@ -32,8 +32,9 @@ from app.api.store_status import router as store_status_router
 from app.api.users import router as users_router
 from app.api.alexa import router as alexa_router, skill_router as alexa_skill_router
 from app.api.workwear_requests import router as workwear_requests_router
+from app.api.mcp_oauth import router as mcp_oauth_router
 from app.core.config import settings
-from app.mcp_server import alexa_mcp, build_alexa_asgi_app, build_mcp_asgi_app, mcp
+from app.mcp_server import alexa_mcp, build_alexa_asgi_app, build_mcp_asgi_app, build_oauth_routes, mcp
 from app.services.availability_reminder_scheduler import (
     start_availability_reminder_scheduler,
     stop_availability_reminder_scheduler,
@@ -72,6 +73,9 @@ mcp_asgi_app = build_mcp_asgi_app()
 app.mount("/mcp", mcp_asgi_app, name="mcp")
 # Alexa: voice tools only, Alexa tokens (every active user).
 app.mount("/alexa/mcp", build_alexa_asgi_app(), name="alexa_mcp")
+# OAuth sign-in for /mcp (claude.ai and Claude Desktop custom connectors): /authorize, /token,
+# /register, /revoke and the /.well-known metadata, from the MCP SDK.
+app.router.routes.extend(build_oauth_routes())
 
 
 @app.middleware("http")
@@ -110,11 +114,15 @@ app.include_router(staff_roster_router)
 app.include_router(inventory_router)
 app.include_router(search_router)
 app.include_router(stock_router)
+app.include_router(mcp_oauth_router)
 
 
 # Web app (Azure): serve the built React app for every path the API does not own.
 # Registered last, so API routes and mounts always win.
-_API_PREFIXES = ("api", "alexa", "mcp", "uploads", "health", "docs", "redoc", "openapi.json")
+_API_PREFIXES = (
+    "api", "alexa", "mcp", "uploads", "health", "docs", "redoc", "openapi.json",
+    ".well-known", "authorize", "token", "register", "revoke",
+)
 _frontend_dist = settings.FRONTEND_DIST_DIR
 if _frontend_dist is not None and (_frontend_dist / "index.html").is_file():
     _frontend_root = _frontend_dist.resolve()

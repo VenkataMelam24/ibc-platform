@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, String, func
+from sqlalchemy import DateTime, ForeignKey, String, Text, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -36,5 +36,18 @@ class McpAccessToken(Base):
     )
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Tokens from the OAuth sign-in (claude.ai, Claude Desktop) expire and come with a refresh
+    # token; tokens made with scripts/create_mcp_token.py have none of these.
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    oauth_client_id: Mapped[str | None] = mapped_column(
+        String(64),
+        ForeignKey("mcp_oauth_clients.client_id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    refresh_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True, index=True)
+    refresh_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    scopes: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    resource: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     user = relationship("User")

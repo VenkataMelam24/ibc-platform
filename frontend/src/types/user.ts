@@ -66,6 +66,7 @@ export type UserInviteResponse = {
   invite_link: string;
   otp: string;
   invite_expires_at: string;
+  email_sent: boolean;
 };
 
 export type InviteVerifyPayload = {

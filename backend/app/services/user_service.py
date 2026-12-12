@@ -8,6 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import settings
+from app.services.email_service import send_invite_email
 from app.core.security import hash_password
 from app.models.audit_log import AuditLog
 from app.models.branch import Branch
@@ -33,6 +34,7 @@ from app.schemas.user import (
 
 
 INVITE_EXPIRY_HOURS = 24
+OTP_MAX_FAILED_ATTEMPTS = 5
 IBC_ADMIN_MANAGEABLE_ROLES = {
     UserRole.OPERATIONS_MANAGER,
     UserRole.BRANCH_MANAGER,
@@ -83,6 +85,7 @@ def invite_user(
         invite_token=invite_token,
         invite_otp=invite_otp,
         invite_expires_at=invite_expires_at,
+        otp_failed_attempts=0,
         invited_by_user_id=actor_user.id,
     )
     db.add(user)
@@ -115,7 +118,7 @@ def invite_user(
         },
     )
     db.commit()
-    return _invite_response(_get_user_or_404(db, user.id), invite_otp)
+    return _invite_response(_get_user_or_404(db, user.id), invite_otp, actor_user)
 
 
 def update_user(
@@ -252,11 +255,12 @@ def resend_invite(
 
     invite_otp = _generate_otp()
     user.invite_otp = invite_otp
+    user.otp_failed_attempts = 0
     user.invite_token = secrets.token_urlsafe(32)
     user.invite_expires_at = datetime.now(UTC) + timedelta(hours=INVITE_EXPIRY_HOURS)
     _write_audit_log(db, actor_user, "user.invite_resent", user, {})
     db.commit()
-    return _invite_response(_get_user_or_404(db, user.id), invite_otp)
+    return _invite_response(_get_user_or_404(db, user.id), invite_otp, actor_user)
 
 
 def verify_invite_otp(
@@ -456,6 +460,7 @@ def _get_invited_user(
 
     user = db.scalar(select(User).where(*conditions))
     if user is None:
+        _count_wrong_invite_code(db, email, token)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid invite verification details",
@@ -709,13 +714,42 @@ def _assignment_reads(user: User) -> list[UserAssignedBranchRead]:
     return assignments
 
 
-def _invite_response(user: User, otp: str) -> UserInviteResponse:
+def _invite_response(user: User, otp: str, actor_user: User) -> UserInviteResponse:
+    """Email the invite to the new user, and return it to the admin too (as a fallback when the
+    email does not arrive; the admin is creating the account anyway)."""
+    invite_link = f"{settings.FRONTEND_BASE_URL}/accept-invite?token={user.invite_token}"
+    email_sent = send_invite_email(
+        to=user.email,
+        full_name=user.full_name,
+        role_label=user.role.value.replace("_", " ").title().replace("Ibc", "IBC"),
+        invited_by=actor_user.full_name,
+        link=invite_link,
+        otp=otp,
+        hours=INVITE_EXPIRY_HOURS,
+    )
     return UserInviteResponse(
         user=_to_user_detail(user),
-        invite_link=f"{settings.FRONTEND_BASE_URL}/accept-invite?token={user.invite_token}",
+        invite_link=invite_link,
         otp=otp,
         invite_expires_at=user.invite_expires_at,
+        email_sent=email_sent,
     )
+
+
+def _count_wrong_invite_code(db: Session, email: str | None, token: str | None) -> None:
+    """After OTP_MAX_FAILED_ATTEMPTS wrong codes the invite code is cancelled; an admin resends it."""
+    conditions = [User.status == UserStatus.INVITED, User.invite_otp.is_not(None)]
+    if token is not None:
+        conditions.append(User.invite_token == token)
+    if email is not None:
+        conditions.append(User.email == email)
+    user = db.scalar(select(User).where(*conditions))
+    if user is None:
+        return
+    user.otp_failed_attempts = (user.otp_failed_attempts or 0) + 1
+    if user.otp_failed_attempts >= OTP_MAX_FAILED_ATTEMPTS:
+        user.invite_otp = None
+    db.commit()
 
 
 def _generate_otp() -> str:

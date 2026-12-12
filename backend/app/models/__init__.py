@@ -12,6 +12,7 @@ from app.models.branch_manager_assignment_history import BranchManagerAssignment
 from app.models.branch import Branch, BranchOpeningHour
 from app.models.hire_request import HireRequest
 from app.models.mcp_access_token import McpAccessToken
+from app.models.mcp_oauth import McpOAuthAuthorization, McpOAuthClient
 from app.models.alexa import AlexaConversation, AlexaDevice
 from app.models.stock_ledger import StockBalance, StockCount, StockMovement
 from app.models.inventory import (
@@ -131,6 +132,8 @@ __all__ = [
     "StoreStatusAction",
     "StoreStatusLog",
     "McpAccessToken",
+    "McpOAuthAuthorization",
+    "McpOAuthClient",
     "AlexaConversation",
     "AlexaDevice",
     "User",

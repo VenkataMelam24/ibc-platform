@@ -56,6 +56,7 @@ class CreateAccountResponse(BaseModel):
     invite_link: str | None = None
     otp: str | None = None
     created_user_id: UUID | None = None
+    email_sent: bool = False
 
 
 class HireRequestFilters(BaseModel):

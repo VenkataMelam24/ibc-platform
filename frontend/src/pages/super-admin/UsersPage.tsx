@@ -1087,10 +1087,13 @@ function InviteInfoPanel({
     <section className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4 shadow-sm">
       <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
         <div>
-          <h3 className="font-bold text-emerald-900">Invite generated</h3>
+          <h3 className="font-bold text-emerald-900">
+            {inviteInfo.email_sent ? `Invite emailed to ${inviteInfo.user.email}` : "Invite created"}
+          </h3>
           <p className="mt-1 text-sm text-emerald-800">
-            Email delivery is not connected yet. Use these development invite
-            details for testing.
+            {inviteInfo.email_sent
+              ? "They get a link and a code by email. If it does not arrive (check spam), share the details below with them yourself."
+              : "The invite email could not be sent. Share this link and code with them yourself."}
           </p>
         </div>
         <button
