@@ -868,6 +868,7 @@ def create_warehouse_setup_product(
             product_code,
         )
         product.branch_inventory_item_id = branch_item.id
+        _sync_branch_limits_from_product(db, actor_user, product)
     else:
         _ensure_warehouse_tracking_inventory_item_for_warehouse_product(
             db,
@@ -948,6 +949,7 @@ def update_warehouse_setup_product(
         product.create_in_branch_inventory = True
     elif requested_branch_inventory is False and product.branch_inventory_item_id is None:
         product.create_in_branch_inventory = False
+    _sync_branch_limits_from_product(db, actor_user, product)
     product.updated_by_id = actor_user.id
     if alias_names is not None:
         _sync_warehouse_product_aliases(
@@ -15083,6 +15085,49 @@ def _notify_branch_item_onboarding(
         },
         recipient_ids,
     )
+
+
+def _sync_branch_limits_from_product(db: Session, actor_user: User, product: WarehouseProduct) -> None:
+    """A Branch Manager's product setup (warehouse mode off) gives the product's min / reorder /
+    max: these are that branch's stock limits, which Live Inventory, low-stock status and the
+    replenishment cart read from BranchStockLimit. Without this they stayed on the product only
+    and Live Inventory said "Not set"."""
+    if actor_user.role != UserRole.BRANCH_MANAGER or product.branch_inventory_item_id is None:
+        return
+    if product.min_stock is None or product.reorder_point is None or product.max_stock is None:
+        return
+    item = db.get(InventoryItem, product.branch_inventory_item_id)
+    if item is None:
+        return
+    branch_ids = db.scalars(
+        select(UserBranchAssignment.branch_id).where(UserBranchAssignment.user_id == actor_user.id)
+    ).all()
+    for branch_id in branch_ids:
+        limit = db.scalar(
+            select(BranchStockLimit).where(
+                BranchStockLimit.item_id == item.id,
+                BranchStockLimit.branch_id == branch_id,
+            )
+        )
+        if limit is None:
+            limit = BranchStockLimit(
+                item_id=item.id,
+                branch_id=branch_id,
+                min_stock=product.min_stock,
+                reorder_point=product.reorder_point,
+                max_stock=product.max_stock,
+                created_by_id=actor_user.id,
+                updated_by_id=actor_user.id,
+            )
+            db.add(limit)
+            db.flush()
+            _ensure_zero_stock_level_for_new_branch_item(db, branch_id, item, limit, actor_user)
+        else:
+            limit.min_stock = product.min_stock
+            limit.reorder_point = product.reorder_point
+            limit.max_stock = product.max_stock
+            limit.is_active = True
+            limit.updated_by_id = actor_user.id
 
 
 def _upsert_branch_limit(
