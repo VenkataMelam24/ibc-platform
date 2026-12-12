@@ -1,0 +1,23 @@
+# Cloud image dependencies: requirements.txt without the PaddleOCR stack (~430 MB).
+# Use OCR_PROVIDER=ocrspace, mindee or azure in the cloud.
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+SQLAlchemy==2.0.36
+alembic==1.14.0
+psycopg[binary]==3.2.3
+pydantic-settings==2.7.0
+python-dotenv==1.0.1
+python-jose[cryptography]==3.3.0
+passlib[bcrypt]==1.7.4
+bcrypt==4.0.1
+email-validator==2.2.0
+python-multipart==0.0.20
+reportlab==4.5.0
+certifi>=2024.8.30
+pdf2image>=1.17.0
+pdfplumber>=0.11.0
+mcp>=1.20,<2
+anthropic>=1.17,<2
+# keep Starlette compatible with fastapi 0.115.x (mcp would otherwise pull Starlette 1.x)
+starlette>=0.40,<0.42
+sse-starlette==2.2.1

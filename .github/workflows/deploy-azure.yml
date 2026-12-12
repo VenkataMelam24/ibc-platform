@@ -1,0 +1,75 @@
+# Branch -> GitHub environment -> Azure App Service
+#   dev  -> dev
+#   test -> test
+#   main -> prod   (needs approval in GitHub before it deploys)
+# Set these in GitHub -> Settings -> Environments -> <env>:
+#   secret    AZURE_CREDENTIALS   service principal JSON (az ad sp create-for-rbac --json-auth)
+#   variables AZURE_RG, AZURE_WEBAPP
+# An environment without AZURE_WEBAPP is skipped (its Azure app does not exist yet).
+name: Deploy to Azure
+
+on:
+  push:
+    branches: [dev, test, main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-${{ github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ github.ref_name == 'main' && 'prod' || github.ref_name }}
+      url: ${{ vars.AZURE_WEBAPP && format('https://{0}.azurewebsites.net', vars.AZURE_WEBAPP) || '' }}
+    steps:
+      - name: Check environment is set up
+        id: ready
+        run: |
+          if [ -z "${{ vars.AZURE_WEBAPP }}" ]; then
+            echo "::notice::AZURE_WEBAPP is not set for this environment, so nothing is deployed."
+            echo "go=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.ready.outputs.go == 'true'
+
+      - uses: actions/setup-node@v4
+        if: steps.ready.outputs.go == 'true'
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build bundle (API + web app)
+        if: steps.ready.outputs.go == 'true'
+        run: |
+          npm ci --prefix frontend
+          bash deploy/azure/build_bundle.sh
+
+      - uses: azure/login@v2
+        if: steps.ready.outputs.go == 'true'
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Deploy to App Service
+        if: steps.ready.outputs.go == 'true'
+        run: |
+          az webapp deploy --resource-group "${{ vars.AZURE_RG }}" --name "${{ vars.AZURE_WEBAPP }}" \
+            --src-path deploy/azure/out/ibc-azure.zip --type zip
+
+      - name: Health check
+        if: steps.ready.outputs.go == 'true'
+        run: |
+          URL="https://${{ vars.AZURE_WEBAPP }}.azurewebsites.net/health"
+          for i in $(seq 1 30); do
+            if curl -fsS "$URL"; then echo; echo "Healthy: $URL"; exit 0; fi
+            sleep 10
+          done
+          echo "::error::$URL did not answer in 5 minutes"; exit 1

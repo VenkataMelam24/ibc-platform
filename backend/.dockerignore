@@ -1,0 +1,10 @@
+.venv
+.env
+.env.*
+!.env.example
+uploads
+tests
+**/__pycache__
+**/*.pyc
+scripts/password_hash_backup.json
+.DS_Store

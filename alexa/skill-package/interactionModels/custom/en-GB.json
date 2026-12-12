@@ -1,0 +1,221 @@
+{
+  "interactionModel": {
+    "languageModel": {
+      "invocationName": "i. b. c. kitchen",
+      "intents": [
+        {
+          "name": "AMAZON.CancelIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.HelpIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.StopIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.NavigateHomeIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.FallbackIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.YesIntent",
+          "samples": []
+        },
+        {
+          "name": "AMAZON.NoIntent",
+          "samples": []
+        },
+        {
+          "name": "TalkIntent",
+          "slots": [
+            {
+              "name": "utterance",
+              "type": "CATCH_ALL"
+            }
+          ],
+          "samples": [
+            "{utterance}"
+          ]
+        }
+      ],
+      "types": [
+        {
+          "name": "CATCH_ALL",
+          "values": [
+            {
+              "name": {
+                "value": "add five kilos of onions to the cart"
+              }
+            },
+            {
+              "name": {
+                "value": "add onions"
+              }
+            },
+            {
+              "name": {
+                "value": "onions levu"
+              }
+            },
+            {
+              "name": {
+                "value": "how much chicken do we have"
+              }
+            },
+            {
+              "name": {
+                "value": "we took two kilos of rice"
+              }
+            },
+            {
+              "name": {
+                "value": "two kg chicken teesam"
+              }
+            },
+            {
+              "name": {
+                "value": "one tin of oil"
+              }
+            },
+            {
+              "name": {
+                "value": "undo that"
+              }
+            },
+            {
+              "name": {
+                "value": "that was wrong"
+              }
+            },
+            {
+              "name": {
+                "value": "start recon"
+              }
+            },
+            {
+              "name": {
+                "value": "there are twelve kilos of rice"
+              }
+            },
+            {
+              "name": {
+                "value": "the delivery came"
+              }
+            },
+            {
+              "name": {
+                "value": "everything arrived"
+              }
+            },
+            {
+              "name": {
+                "value": "the tomatoes were short by two boxes"
+              }
+            },
+            {
+              "name": {
+                "value": "what is in the cart"
+              }
+            },
+            {
+              "name": {
+                "value": "remove the chicken from the cart"
+              }
+            },
+            {
+              "name": {
+                "value": "make it three packs"
+              }
+            },
+            {
+              "name": {
+                "value": "is the store open"
+              }
+            },
+            {
+              "name": {
+                "value": "when is my shift"
+              }
+            },
+            {
+              "name": {
+                "value": "who is working today"
+              }
+            },
+            {
+              "name": {
+                "value": "yes"
+              }
+            },
+            {
+              "name": {
+                "value": "no"
+              }
+            },
+            {
+              "name": {
+                "value": "five"
+              }
+            },
+            {
+              "name": {
+                "value": "ten kilos"
+              }
+            },
+            {
+              "name": {
+                "value": "red onions"
+              }
+            },
+            {
+              "name": {
+                "value": "the first one"
+              }
+            },
+            {
+              "name": {
+                "value": "throw away one kilo of tomatoes"
+              }
+            },
+            {
+              "name": {
+                "value": "waste three eggs"
+              }
+            },
+            {
+              "name": {
+                "value": "ginger garlic paste"
+              }
+            },
+            {
+              "name": {
+                "value": "basmati rice"
+              }
+            },
+            {
+              "name": {
+                "value": "change it to two boxes"
+              }
+            },
+            {
+              "name": {
+                "value": "add more"
+              }
+            },
+            {
+              "name": {
+                "value": "nothing else"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

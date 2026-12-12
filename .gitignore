@@ -1,0 +1,43 @@
+# OS / editors
+.DS_Store
+.vscode/
+.idea/
+
+# Secrets: never commit
+.env
+.env.*
+!.env.example
+credentials/
+backend/scripts/password_hash_backup.json
+
+# Real data: never commit
+backups/
+backend/uploads/
+*.dump
+*.sql.gz
+
+# Local AI tool / design folders
+.claude/
+.codex/
+.agents/
+.impeccable/
+skills-lock.json
+
+# Python
+__pycache__/
+*.py[cod]
+backend/.venv/
+.venv/
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/*.tsbuildinfo
+frontend/vite.config.d.ts
+frontend/vite.config.js
+
+# Azure deploy bundle (built output)
+deploy/azure/out/
+
+# Internal docs (PRD, QA reports): kept out of the public repo
+docs/

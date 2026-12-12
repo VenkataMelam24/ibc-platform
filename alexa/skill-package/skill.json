@@ -1,0 +1,79 @@
+{
+  "manifest": {
+    "publishingInformation": {
+      "locales": {
+        "en-IN": {
+          "name": "IBC Kitchen",
+          "summary": "Voice assistant for IBC restaurant staff: stock, recon, deliveries and the branch order cart.",
+          "description": "Staff of the Indian Biryani Company use this skill to record stock they take out, count stock, receive deliveries and (branch managers) add items to the branch order cart. Orders are always submitted in the IBC app.",
+          "examplePhrases": [
+            "Alexa, open i. b. c. kitchen",
+            "Alexa, ask i. b. c. kitchen how much chicken we have",
+            "Alexa, tell i. b. c. kitchen we took two kilos of rice"
+          ],
+          "keywords": [
+            "IBC",
+            "kitchen",
+            "stock"
+          ]
+        },
+        "en-GB": {
+          "name": "IBC Kitchen",
+          "summary": "Voice assistant for IBC restaurant staff: stock, recon, deliveries and the branch order cart.",
+          "description": "Staff of the Indian Biryani Company use this skill to record stock they take out, count stock, receive deliveries and (branch managers) add items to the branch order cart. Orders are always submitted in the IBC app.",
+          "examplePhrases": [
+            "Alexa, open i. b. c. kitchen",
+            "Alexa, ask i. b. c. kitchen how much chicken we have",
+            "Alexa, tell i. b. c. kitchen we took two kilos of rice"
+          ],
+          "keywords": [
+            "IBC",
+            "kitchen",
+            "stock"
+          ]
+        },
+        "en-US": {
+          "name": "IBC Kitchen",
+          "summary": "Voice assistant for IBC restaurant staff: stock, recon, deliveries and the branch order cart.",
+          "description": "Staff of the Indian Biryani Company use this skill to record stock they take out, count stock, receive deliveries and (branch managers) add items to the branch order cart. Orders are always submitted in the IBC app.",
+          "examplePhrases": [
+            "Alexa, open i. b. c. kitchen",
+            "Alexa, ask i. b. c. kitchen how much chicken we have",
+            "Alexa, tell i. b. c. kitchen we took two kilos of rice"
+          ],
+          "keywords": [
+            "IBC",
+            "kitchen",
+            "stock"
+          ]
+        }
+      },
+      "isAvailableWorldwide": false,
+      "distributionCountries": [
+        "DE"
+      ],
+      "testingInstructions": "Private business skill. The device must first be paired with an IBC user in the IBC app (Profile > Connect Alexa).",
+      "category": "BUSINESS_AND_FINANCE"
+    },
+    "apis": {
+      "custom": {
+        "endpoint": {
+          "uri": "https://REPLACE-WITH-PUBLIC-HOST/alexa/skill",
+          "sslCertificateType": "Wildcard"
+        }
+      }
+    },
+    "privacyAndCompliance": {
+      "allowsPurchases": false,
+      "usesPersonalInfo": false,
+      "isChildDirected": false,
+      "isExportCompliant": true,
+      "containsAds": false,
+      "locales": {
+        "en-IN": {},
+        "en-GB": {},
+        "en-US": {}
+      }
+    }
+  }
+}
