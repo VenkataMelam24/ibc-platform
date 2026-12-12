@@ -42,6 +42,9 @@ def run_migrations_online() -> None:
         context.configure(
             connection=connection,
             target_metadata=target_metadata,
+            # Commit after each migration: Postgres refuses to use an enum value added
+            # earlier in the same transaction, which breaks a fresh database otherwise.
+            transaction_per_migration=True,
         )
 
         with context.begin_transaction():
