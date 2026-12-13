@@ -75,6 +75,11 @@ class Settings(BaseSettings):
     SMTP_FROM_NAME: str = "IBC - Indian Biryani Company"
     ALEXA_MODEL: str = "claude-opus-5-5"
     ALEXA_EFFORT: str = "low"  # Alexa waits ~8 s for an answer, so keep thinking short
+    # Invoice reading: Claude reads the photo or PDF and returns the fields (German or English,
+    # any layout). OCR_PROVIDER is the fallback when Claude is not set up or fails.
+    INVOICE_EXTRACTION: str = "claude"  # "claude" or "ocr" (OCR_PROVIDER only)
+    INVOICE_MODEL: str = "claude-haiku-5-5"
+    INVOICE_EFFORT: str = "low"
     # Host header values the MCP endpoint (/mcp) accepts. Add the public host when deployed,
     # e.g. MCP_ALLOWED_HOSTS=ibc-api-xyz.a.run.app
     MCP_ALLOWED_HOSTS: Annotated[list[str], NoDecode] = [

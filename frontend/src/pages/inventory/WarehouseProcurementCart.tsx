@@ -1371,6 +1371,8 @@ type ConditionLineState = {
 };
 type ReceiveResolutionDraft = {
   purchaseOrderItemId: string;
+  // For an invoice line with an unknown name: "same" (one of our ordered products) or "not_ordered".
+  productDecision: "" | "same" | "not_ordered";
   saveAlias: boolean;
   quantityDecision: string;
   effectiveReceivedQuantity: number | null;
@@ -1435,7 +1437,7 @@ export function ReceiveDeliveryWizard({
     }
     return map;
   }, [invoice]);
-  const validationResolved = invoice ? receiveResolutionComplete(invoice, resolutionDrafts, totalMismatchReviewed) : false;
+  const validationResolved = invoice ? receiveResolutionComplete(invoice, po, resolutionDrafts, totalMismatchReviewed) : false;
 
   useEffect(() => {
     if (initialSession) {
@@ -1527,7 +1529,7 @@ export function ReceiveDeliveryWizard({
 
   async function saveResolveDecisionsAndContinue() {
     if (!invoice) return;
-    if (!receiveResolutionComplete(invoice, resolutionDrafts, totalMismatchReviewed)) {
+    if (!receiveResolutionComplete(invoice, po, resolutionDrafts, totalMismatchReviewed)) {
       setError("Please resolve all product, quantity, and price decisions before continuing.");
       return;
     }
@@ -1537,6 +1539,10 @@ export function ReceiveDeliveryWizard({
         invoice.id,
         invoice.lines.map((line) => {
           const draft = resolutionDrafts[line.id] ?? buildReceiveResolutionDraft(line);
+          if (draft.productDecision === "not_ordered") {
+            // Not one of our products: nothing to receive, no quantity or price to record.
+            return { invoice_line_id: line.id, product_decision: "not_ordered" as const };
+          }
           const poItem = po.items?.find((item) => item.id === draft.purchaseOrderItemId);
           const invoiceQty = nullableNumber(line.quantity);
           const orderedQty = poItem?.quantity ?? nullableNumber(line.po_quantity) ?? 0;
@@ -2025,6 +2031,166 @@ function InvoiceLinesReview({
 }
 
 
+type ResolvePoItem = NonNullable<WarehouseVendorPO["items"]>[number];
+type ResolveInvoiceLine = WarehouseVendorInvoice["lines"][number];
+type ResolveIssue =
+  | { kind: "name"; key: string; line: ResolveInvoiceLine }
+  | {
+      kind: "qty";
+      key: string;
+      line: ResolveInvoiceLine;
+      item: ResolvePoItem | null;
+      productName: string;
+      ordered: number;
+      invoiceQty: number;
+      missing: boolean;
+    }
+  | {
+      kind: "price";
+      key: string;
+      line: ResolveInvoiceLine;
+      productName: string;
+      orderPrice: number;
+      invoicePrice: number;
+    }
+  | { kind: "total"; key: string };
+
+const QUANTITY_DECISIONS = ["use_po_quantity", "use_invoice_quantity", "custom_quantity"];
+const PRICE_TOLERANCE = 0.01;
+
+function poItemName(item: ResolvePoItem | null | undefined) {
+  return item ? item.display_name || item.product_name : "";
+}
+
+function poItemPack(item: ResolvePoItem | null | undefined) {
+  if (!item) return "";
+  return [formatQuantity(item.quantity_per_pack), String(item.quantity_unit || "").toLowerCase(), String(item.pack_type || "").toLowerCase()]
+    .filter(Boolean)
+    .join(" ");
+}
+
+// The ordered product an unknown invoice name most likely means: the only product the invoice
+// did not list, or the only one sharing a word with the invoice name ("Basmati Reis" -> "Basmati Rice").
+function suggestPoItemForInvoiceName(invoiceName: string, candidates: ResolvePoItem[]) {
+  if (candidates.length === 1) return candidates[0];
+  const words = (text: string) => new Set(text.toLowerCase().split(/[^a-z0-9äöüß]+/).filter((word) => word.length >= 3));
+  const invoiceWords = words(invoiceName);
+  const sharing = candidates.filter((item) => [...words(poItemName(item))].some((word) => invoiceWords.has(word)));
+  return sharing.length === 1 ? sharing[0] : null;
+}
+
+function packs(value: number) {
+  return `${formatQuantity(value)} pack${value === 1 ? "" : "s"}`;
+}
+
+// Every difference between the invoice and the order, in the order the user decides them:
+// product names first, then quantities, then prices, then the invoice totals. Quantity and
+// price questions for an invoice line appear as soon as it is matched to an ordered product.
+function buildResolveIssues(
+  invoice: WarehouseVendorInvoice,
+  po: WarehouseVendorPO,
+  drafts: Record<string, ReceiveResolutionDraft>,
+): ResolveIssue[] {
+  const items = po.items ?? [];
+  const draftFor = (line: ResolveInvoiceLine) => drafts[line.id] ?? buildReceiveResolutionDraft(line);
+  const isMissing = (line: ResolveInvoiceLine) => line.invoice_product_name === "Missing from invoice";
+  const nameLines = invoice.lines.filter((line) => !isMissing(line) && (line.mismatch_reasons ?? []).includes("PRODUCT_MISMATCH"));
+  const mappedItemIds = new Set(
+    nameLines
+      .map(draftFor)
+      .filter((draft) => draft.productDecision === "same" && draft.purchaseOrderItemId)
+      .map((draft) => draft.purchaseOrderItemId),
+  );
+  const names: ResolveIssue[] = [];
+  const quantities: ResolveIssue[] = [];
+  const prices: ResolveIssue[] = [];
+
+  for (const line of invoice.lines) {
+    const reasons = line.mismatch_reasons ?? [];
+    const draft = draftFor(line);
+    if (isMissing(line)) {
+      if (line.purchase_order_item_id && mappedItemIds.has(line.purchase_order_item_id)) continue;
+      const item = items.find((candidate) => candidate.id === line.purchase_order_item_id) ?? null;
+      quantities.push({
+        kind: "qty",
+        key: `qty-${line.id}`,
+        line,
+        item,
+        productName: poItemName(item) || line.matched_product_name || "Ordered product",
+        ordered: item?.quantity ?? nullableNumber(line.po_quantity) ?? 0,
+        invoiceQty: 0,
+        missing: true,
+      });
+      continue;
+    }
+    if (reasons.includes("PRODUCT_MISMATCH")) {
+      names.push({ kind: "name", key: `name-${line.id}`, line });
+      const item = draft.productDecision === "same" ? items.find((candidate) => candidate.id === draft.purchaseOrderItemId) : undefined;
+      if (!item) continue;
+      const invoiceQty = nullableNumber(line.quantity);
+      if (invoiceQty !== null && invoiceQty !== item.quantity) {
+        quantities.push({ kind: "qty", key: `qty-${line.id}`, line, item, productName: poItemName(item), ordered: item.quantity, invoiceQty, missing: false });
+      }
+      const invoicePrice = nullableNumber(line.unit_price);
+      const orderPrice = Number(item.unit_price);
+      if (invoicePrice !== null && Number.isFinite(orderPrice) && Math.abs(invoicePrice - orderPrice) > PRICE_TOLERANCE) {
+        prices.push({ kind: "price", key: `price-${line.id}`, line, productName: poItemName(item), orderPrice, invoicePrice });
+      }
+      continue;
+    }
+    const item = items.find((candidate) => candidate.id === line.purchase_order_item_id) ?? null;
+    const productName = poItemName(item) || line.matched_product_name || line.invoice_product_name;
+    if (reasons.includes("QUANTITY_MISMATCH")) {
+      quantities.push({
+        kind: "qty",
+        key: `qty-${line.id}`,
+        line,
+        item,
+        productName,
+        ordered: item?.quantity ?? nullableNumber(line.po_quantity) ?? 0,
+        invoiceQty: nullableNumber(line.quantity) ?? 0,
+        missing: false,
+      });
+    }
+    if (reasons.includes("PRICE_MISMATCH")) {
+      prices.push({
+        kind: "price",
+        key: `price-${line.id}`,
+        line,
+        productName,
+        orderPrice: nullableNumber(item?.unit_price ?? line.po_unit_price) ?? 0,
+        invoicePrice: nullableNumber(line.unit_price) ?? 0,
+      });
+    }
+  }
+  const totals: ResolveIssue[] =
+    Number(invoice.validation_summary?.total_mismatches ?? 0) > 0 ||
+    invoice.lines.some((line) => (line.mismatch_reasons ?? []).includes("LINE_TOTAL_MISMATCH"))
+      ? [{ kind: "total", key: "total" }]
+      : [];
+  return [...names, ...quantities, ...prices, ...totals];
+}
+
+function isResolveIssueDecided(
+  issue: ResolveIssue,
+  drafts: Record<string, ReceiveResolutionDraft>,
+  totalReviewed: boolean,
+) {
+  if (issue.kind === "total") return totalReviewed;
+  const draft = drafts[issue.line.id] ?? buildReceiveResolutionDraft(issue.line);
+  if (issue.kind === "name") {
+    return draft.productDecision === "not_ordered" || (draft.productDecision === "same" && Boolean(draft.purchaseOrderItemId));
+  }
+  if (issue.kind === "qty") {
+    return (
+      QUANTITY_DECISIONS.includes(draft.quantityDecision) &&
+      draft.effectiveReceivedQuantity !== null &&
+      draft.effectiveReceivedQuantity >= 0
+    );
+  }
+  return ["accepted", "keep_old"].includes(draft.priceDecision);
+}
+
 function ResolveDeliveryDifferences({
   invoice,
   onOpenTechnicalEditor,
@@ -2042,25 +2208,9 @@ function ResolveDeliveryDifferences({
   setTotalMismatchReviewed: (value: boolean) => void;
   totalMismatchReviewed: boolean;
 }) {
-  const issueLines = invoice.lines.filter((line) => line.mismatch_reasons.length > 0);
-  const lineLevelIssues = issueLines.filter((line) => !line.mismatch_reasons.every((reason) => reason === "LINE_TOTAL_MISMATCH"));
-  const productMappingLines = issueLines.filter(
-    (line) =>
-      line.mismatch_reasons.includes("PRODUCT_MISMATCH") &&
-      line.invoice_product_name !== "Missing from invoice",
-  );
-  const pendingMappedPoItemIds = new Set(
-    productMappingLines
-      .map((line) => (resolutionDrafts[line.id] ?? buildReceiveResolutionDraft(line)).purchaseOrderItemId)
-      .filter(Boolean),
-  );
-  const quantityIssueLines = issueLines.filter(
-    (line) =>
-      (line.invoice_product_name !== "Missing from invoice" &&
-        line.mismatch_reasons.includes("QUANTITY_MISMATCH")) ||
-      (line.invoice_product_name === "Missing from invoice" &&
-        !pendingMappedPoItemIds.has(line.purchase_order_item_id ?? "")),
-  );
+  const issues = buildResolveIssues(invoice, po, resolutionDrafts);
+  const decidedCount = issues.filter((issue) => isResolveIssueDecided(issue, resolutionDrafts, totalMismatchReviewed)).length;
+  const draftFor = (line: ResolveInvoiceLine) => resolutionDrafts[line.id] ?? buildReceiveResolutionDraft(line);
   const updateDraft = (lineId: string, patch: Partial<ReceiveResolutionDraft>) => {
     setResolutionDrafts((current) => ({
       ...current,
@@ -2070,177 +2220,391 @@ function ResolveDeliveryDifferences({
       },
     }));
   };
+  // Ordered products the invoice did not list by our name: the likely match for an unknown name.
+  const unlistedItems = (po.items ?? []).filter((item) =>
+    invoice.lines.some((line) => line.invoice_product_name === "Missing from invoice" && line.purchase_order_item_id === item.id),
+  );
+  const undecidedNames = issues.some((issue) => issue.kind === "name" && !isResolveIssueDecided(issue, resolutionDrafts, totalMismatchReviewed));
+  const currency = invoice.currency || po.currency;
+  const vendorLabel = invoice.supplier_name || invoice.vendor_name || po.vendor_name;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       <div>
-        <h4 className="text-xl font-extrabold text-gray-950">Resolve delivery differences</h4>
-        <p className="mt-1 text-sm font-semibold text-gray-500">
-          Confirm what actually arrived and whether price changes should update the system.
+        <h4 className="text-xl font-extrabold text-gray-950">Check what is different</h4>
+        <p className="mt-1 text-sm font-semibold text-gray-600">
+          We compared invoice <span className="font-extrabold text-gray-900">{invoice.invoice_number || invoice.file_name}</span> from{" "}
+          <span className="font-extrabold text-gray-900">{vendorLabel}</span> with your order{" "}
+          <span className="font-extrabold text-gray-900">{po.po_number}</span>.
         </p>
       </div>
-      {lineLevelIssues.length === 0 && Number(invoice.validation_summary?.total_mismatches ?? 0) === 0 ? (
+
+      {issues.length === 0 ? (
         <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-sm font-extrabold text-emerald-800">
-          No differences found. You can continue to physical condition check.
+          Everything on the invoice matches your order. You can continue.
         </div>
-      ) : null}
-
-      {productMappingLines.map((line) => {
-        const draft = resolutionDrafts[line.id] ?? buildReceiveResolutionDraft(line);
-        return (
-          <div className="rounded-2xl border border-red-200 bg-red-50 p-4" key={`product-${line.id}`}>
-            <h5 className="text-base font-extrabold text-red-950">Invoice product was not recognised</h5>
-            <p className="mt-1 text-sm font-semibold text-red-800">
-              Check the name printed on the invoice, then map it only if it represents one of the products ordered on this PO.
+      ) : (
+        <div className="rounded-2xl border border-gray-200 bg-white p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm font-extrabold text-gray-900">
+              {issues.length === 1 ? "1 thing needs your decision" : `${issues.length} things need your decision`}
             </p>
-            <div className="mt-3 rounded-xl bg-white p-3">
-              <p className="text-xs font-extrabold uppercase tracking-[0.08em] text-gray-500">Name found on invoice</p>
-              <p className="mt-1 text-base font-extrabold text-gray-950">{line.invoice_product_name}</p>
-              <dl className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-sm font-semibold text-gray-700">
-                <div><dt className="inline text-gray-500">Quantity: </dt><dd className="inline">{line.quantity != null ? formatQuantity(line.quantity) : "Not read"}</dd></div>
-                <div><dt className="inline text-gray-500">Unit price: </dt><dd className="inline">{line.unit_price != null ? formatMoney(line.unit_price, line.currency) : "Not read"}</dd></div>
-                <div><dt className="inline text-gray-500">Line total: </dt><dd className="inline">{line.line_total != null ? formatMoney(line.line_total, line.currency) : "Not read"}</dd></div>
-              </dl>
-            </div>
-            <div className="mt-3 grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
-              <label className="text-sm font-extrabold text-red-900">
-                Map this invoice name to
-                <select
-                  className="mt-1 h-11 w-full rounded-xl border border-red-200 bg-white px-3 text-sm font-bold text-gray-800"
-                  value={draft.purchaseOrderItemId}
-                  onChange={(event) => updateDraft(line.id, { purchaseOrderItemId: event.target.value })}
+            <p className={["text-sm font-extrabold", decidedCount === issues.length ? "text-emerald-700" : "text-gray-500"].join(" ")}>
+              {decidedCount} of {issues.length} decided
+            </p>
+          </div>
+          <div className="mt-3 h-2 overflow-hidden rounded-full bg-gray-100">
+            <div className="h-full rounded-full bg-emerald-500 transition-all" style={{ width: `${(decidedCount / issues.length) * 100}%` }} />
+          </div>
+        </div>
+      )}
+
+      {issues.map((issue, index) => {
+        const decided = isResolveIssueDecided(issue, resolutionDrafts, totalMismatchReviewed);
+        const number = index + 1;
+
+        if (issue.kind === "name") {
+          const { line } = issue;
+          const draft = draftFor(line);
+          const suggested = suggestPoItemForInvoiceName(line.invoice_product_name, unlistedItems);
+          const selectedId = draft.purchaseOrderItemId || suggested?.id || "";
+          const selectedItem = (po.items ?? []).find((item) => item.id === selectedId) ?? null;
+          return (
+            <ResolveCard key={issue.key} number={number} decided={decided} title="Is this the same product?"
+              subtitle="The invoice uses a name we don't know yet.">
+              <CompareRow
+                left={
+                  <>
+                    <p className="text-base font-extrabold text-gray-950">{line.invoice_product_name}</p>
+                    <p className="mt-1 text-sm font-semibold text-gray-600">
+                      {line.quantity != null ? packs(Number(line.quantity)) : "Quantity not read"}
+                      {line.unit_price != null ? ` · ${formatMoney(line.unit_price, line.currency || currency)} each` : ""}
+                    </p>
+                  </>
+                }
+                right={
+                  <>
+                    <select
+                      aria-label="Product we ordered"
+                      className="h-11 w-full rounded-xl border border-gray-300 bg-white px-3 text-sm font-bold text-gray-900"
+                      value={selectedId}
+                      onChange={(event) => updateDraft(line.id, { purchaseOrderItemId: event.target.value, productDecision: event.target.value ? draft.productDecision : "" })}
+                    >
+                      <option value="">Choose the product we ordered</option>
+                      {(po.items ?? []).map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {poItemName(item)} ({poItemPack(item)}): {packs(item.quantity)}
+                        </option>
+                      ))}
+                    </select>
+                    {selectedItem ? (
+                      <p className="mt-2 text-sm font-semibold text-gray-600">
+                        {packs(selectedItem.quantity)} · {formatMoney(selectedItem.unit_price, selectedItem.currency || currency)} each
+                      </p>
+                    ) : null}
+                  </>
+                }
+              />
+              <div className="mt-4 grid gap-2">
+                <ChoiceButton
+                  active={draft.productDecision === "same"}
+                  disabled={!selectedId}
+                  title={selectedItem ? `Yes, it's "${poItemName(selectedItem)}"` : "Yes, it's a product we ordered"}
+                  detail={selectedId ? "The vendor just calls it by a different name." : "Choose the product on the right first."}
+                  onClick={() => updateDraft(line.id, { productDecision: "same", purchaseOrderItemId: selectedId, saveAlias: true })}
+                />
+                <ChoiceButton
+                  active={draft.productDecision === "not_ordered"}
+                  title="No, this is something we didn't order"
+                  detail="It won't be added to stock. Talk to the vendor about it."
+                  onClick={() => updateDraft(line.id, { productDecision: "not_ordered", purchaseOrderItemId: "", saveAlias: false })}
+                />
+              </div>
+              {draft.productDecision === "same" && selectedItem ? (
+                <label className="mt-3 flex items-start gap-2 rounded-xl bg-gray-50 px-3 py-2 text-sm font-bold text-gray-700">
+                  <input className="mt-0.5" checked={draft.saveAlias} type="checkbox" onChange={(event) => updateDraft(line.id, { saveAlias: event.target.checked })} />
+                  <span>
+                    Remember: "{line.invoice_product_name}" from {vendorLabel} is our "{poItemName(selectedItem)}". Next time it matches automatically.
+                  </span>
+                </label>
+              ) : null}
+            </ResolveCard>
+          );
+        }
+
+        if (issue.kind === "qty") {
+          const { line, ordered, invoiceQty, missing } = issue;
+          const draft = draftFor(line);
+          const difference = Math.abs(invoiceQty - ordered);
+          const isShortage = invoiceQty < ordered;
+          const choose = (quantityDecision: string, effectiveReceivedQuantity: number) =>
+            updateDraft(line.id, { quantityDecision, effectiveReceivedQuantity });
+          const customValue = draft.quantityDecision === "custom_quantity" ? draft.effectiveReceivedQuantity ?? 0 : "";
+          return (
+            <ResolveCard
+              key={issue.key}
+              number={number}
+              decided={decided}
+              title={missing ? "Ordered, but not on the invoice" : "How many actually arrived?"}
+              subtitle={
+                missing
+                  ? `The invoice doesn't list ${issue.productName}.`
+                  : isShortage
+                    ? `The invoice has ${packs(difference)} less than we ordered.`
+                    : `The invoice has ${packs(difference)} more than we ordered.`
+              }
+            >
+              <CompareRow
+                left={
+                  missing ? (
+                    <p className="text-base font-extrabold text-gray-500">Not on this invoice</p>
+                  ) : (
+                    <>
+                      <p className="text-2xl font-extrabold text-gray-950">{packs(invoiceQty)}</p>
+                      <p className="mt-1 text-sm font-semibold text-gray-600">{line.invoice_product_name}</p>
+                    </>
+                  )
+                }
+                right={
+                  <>
+                    <p className="text-2xl font-extrabold text-gray-950">{packs(ordered)}</p>
+                    <p className="mt-1 text-sm font-semibold text-gray-600">
+                      {issue.productName}{issue.item ? ` (${poItemPack(issue.item)})` : ""}
+                    </p>
+                  </>
+                }
+              />
+              {missing && undecidedNames ? (
+                <p className="mt-3 rounded-xl bg-amber-50 px-3 py-2 text-sm font-bold text-amber-900">
+                  If the invoice lists it under another name, answer the product question above first.
+                </p>
+              ) : null}
+              <p className="mt-4 text-sm font-extrabold text-gray-800">Count the delivery. What arrived?</p>
+              <div className="mt-2 grid gap-2">
+                {missing ? (
+                  <>
+                    <ChoiceButton active={draft.quantityDecision === "use_invoice_quantity"} title="Nothing arrived"
+                      detail={`Record ${packs(ordered)} as not delivered.`} onClick={() => choose("use_invoice_quantity", 0)} />
+                    <ChoiceButton active={draft.quantityDecision === "use_po_quantity"} title={`All ${packs(ordered)} arrived anyway`}
+                      detail="The vendor forgot to put it on the invoice." onClick={() => choose("use_po_quantity", ordered)} />
+                  </>
+                ) : isShortage ? (
+                  <>
+                    <ChoiceButton active={draft.quantityDecision === "use_invoice_quantity"} title={`Only ${packs(invoiceQty)} arrived`}
+                      detail={`Record ${packs(difference)} as not delivered.`} onClick={() => choose("use_invoice_quantity", invoiceQty)} />
+                    <ChoiceButton active={draft.quantityDecision === "use_po_quantity"} title={`All ${packs(ordered)} arrived`}
+                      detail="The invoice is wrong; we got the full order." onClick={() => choose("use_po_quantity", ordered)} />
+                  </>
+                ) : (
+                  <>
+                    <ChoiceButton active={draft.quantityDecision === "use_invoice_quantity"} title={`${packs(invoiceQty)} arrived, keep them all`}
+                      detail={`Accept the ${packs(difference)} extra.`} onClick={() => choose("use_invoice_quantity", invoiceQty)} />
+                    <ChoiceButton active={draft.quantityDecision === "use_po_quantity"} title={`Keep only the ${packs(ordered)} we ordered`}
+                      detail={`Send back or reject the ${packs(difference)} extra.`} onClick={() => choose("use_po_quantity", ordered)} />
+                  </>
+                )}
+                <div
+                  className={[
+                    "flex flex-wrap items-center gap-3 rounded-xl border px-4 py-3",
+                    draft.quantityDecision === "custom_quantity" ? "border-[#C0392B] bg-[#C0392B]/5" : "border-gray-200 bg-white",
+                  ].join(" ")}
                 >
-                  <option value="">Select a product from this PO</option>
-                  {(po.items ?? []).map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {item.display_name || item.product_name} — {formatQuantity(item.quantity)} ordered
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="inline-flex h-11 items-center gap-2 text-sm font-bold text-red-800">
-                <input
-                  checked={draft.saveAlias}
-                  disabled={!draft.purchaseOrderItemId}
-                  type="checkbox"
-                  onChange={(event) => updateDraft(line.id, { saveAlias: event.target.checked })}
-                />
-                Remember this invoice name as an alias
-              </label>
-            </div>
-          </div>
-        );
-      })}
+                  <span className="text-sm font-extrabold text-gray-900">A different amount: I counted</span>
+                  <input
+                    aria-label="Packs counted"
+                    className="h-10 w-24 rounded-lg border border-gray-300 px-2 text-sm font-bold"
+                    min={0}
+                    type="number"
+                    value={customValue}
+                    onChange={(event) => choose("custom_quantity", numericInputValue(event.target.value))}
+                  />
+                  <span className="text-sm font-bold text-gray-600">packs</span>
+                </div>
+              </div>
+              {decided ? (
+                <p className="mt-3 text-sm font-extrabold text-emerald-800">
+                  We'll record {packs(draft.effectiveReceivedQuantity ?? 0)} received
+                  {(draft.effectiveReceivedQuantity ?? 0) < ordered ? `, ${packs(ordered - (draft.effectiveReceivedQuantity ?? 0))} short` : ""}.
+                </p>
+              ) : null}
+            </ResolveCard>
+          );
+        }
 
-      {quantityIssueLines.map((line) => {
-        const draft = resolutionDrafts[line.id] ?? buildReceiveResolutionDraft(line);
-        const ordered = nullableNumber(line.po_quantity) ?? 0;
-        const invoiceQty = nullableNumber(line.quantity) ?? 0;
-        const isShortage = invoiceQty < ordered;
-        const missingFromInvoice = line.invoice_product_name === "Missing from invoice";
-        const difference = Math.abs(ordered - invoiceQty);
-        const productName = line.matched_product_name || line.invoice_product_name;
-        const choose = (quantityDecision: string, effectiveReceivedQuantity: number) => {
-          updateDraft(line.id, { quantityDecision, effectiveReceivedQuantity });
-        };
-        return (
-          <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4" key={`qty-${line.id}`}>
-            <h5 className="text-base font-extrabold text-amber-950">
-              {missingFromInvoice ? "Ordered product not found on invoice" : isShortage ? "Quantity shortage found" : "Extra quantity found"}
-            </h5>
-            <div className="mt-3 grid gap-2 text-sm font-bold text-amber-900 sm:grid-cols-4">
-              <span>Product: {productName}</span>
-              <span>Ordered: {formatQuantity(ordered)} packs</span>
-              <span>Invoice shows: {formatQuantity(invoiceQty)} packs</span>
-              <span>{isShortage ? "Shortage" : "Extra"}: {formatQuantity(difference)} pack{difference === 1 ? "" : "s"}</span>
-            </div>
-            <p className="mt-3 text-sm font-semibold text-amber-800">
-              Please physically verify the delivery. {isShortage ? `Did only ${formatQuantity(invoiceQty)} packs arrive?` : "Do you want to accept the extra quantity?"}
-            </p>
-            <div className="mt-4 flex flex-wrap gap-2">
-              {isShortage ? (
-                <>
-                  <DecisionButton active={draft.quantityDecision === "use_invoice_quantity"} onClick={() => choose("use_invoice_quantity", invoiceQty)}>Use invoice quantity: accept {formatQuantity(invoiceQty)} and record shortage</DecisionButton>
-                  <DecisionButton active={draft.quantityDecision === "use_po_quantity"} onClick={() => choose("use_po_quantity", ordered)}>Use PO quantity: full ordered quantity arrived</DecisionButton>
-                </>
-              ) : (
-                <>
-                  <DecisionButton active={draft.quantityDecision === "use_invoice_quantity"} onClick={() => choose("use_invoice_quantity", invoiceQty)}>Use invoice quantity: accept all {formatQuantity(invoiceQty)}</DecisionButton>
-                  <DecisionButton active={draft.quantityDecision === "use_po_quantity"} onClick={() => choose("use_po_quantity", ordered)}>Use PO quantity: accept only ordered {formatQuantity(ordered)} / reject extra</DecisionButton>
-                </>
-              )}
-              <label className="inline-flex items-center gap-2 rounded-xl border border-amber-200 bg-white px-3 py-2 text-sm font-bold text-amber-900">
-                Custom
-                <input
-                  className="h-8 w-24 rounded-lg border border-amber-200 px-2 text-sm font-bold"
-                  min={0}
-                  type="number"
-                  value={!["use_invoice_quantity", "use_po_quantity"].includes(draft.quantityDecision) ? draft.effectiveReceivedQuantity ?? 0 : ""}
-                  onChange={(event) => choose("custom_quantity", numericInputValue(event.target.value))}
-                />
-              </label>
-            </div>
-            {draft.quantityDecision ? (
-              <p className="mt-3 rounded-xl bg-white px-3 py-2 text-sm font-extrabold text-amber-900">
-                Confirmed received quantity: {formatQuantity(draft.effectiveReceivedQuantity ?? 0)} packs
+        if (issue.kind === "price") {
+          const { line, orderPrice, invoicePrice } = issue;
+          const draft = draftFor(line);
+          const diff = invoicePrice - orderPrice;
+          const pct = orderPrice ? (diff / orderPrice) * 100 : 0;
+          const lineCurrency = line.currency || currency;
+          const quantity = draft.effectiveReceivedQuantity ?? nullableNumber(line.quantity) ?? 0;
+          const sign = diff >= 0 ? "+" : "−";
+          return (
+            <ResolveCard key={issue.key} number={number} decided={decided} title="Which price is right?"
+              subtitle={`${issue.productName} costs ${diff >= 0 ? "more" : "less"} on the invoice than our price.`}>
+              <CompareRow
+                left={
+                  <>
+                    <p className="text-2xl font-extrabold text-gray-950">{formatMoney(invoicePrice, lineCurrency)}</p>
+                    <p className="mt-1 text-sm font-semibold text-gray-600">per pack</p>
+                  </>
+                }
+                right={
+                  <>
+                    <p className="text-2xl font-extrabold text-gray-950">{formatMoney(orderPrice, lineCurrency)}</p>
+                    <p className="mt-1 text-sm font-semibold text-gray-600">per pack</p>
+                  </>
+                }
+              />
+              <p className="mt-3 text-sm font-bold text-gray-700">
+                Difference: {sign}{formatMoney(Math.abs(diff), lineCurrency)} per pack ({sign}{Math.abs(pct).toFixed(1)}%)
+                {quantity ? `, ${sign}${formatMoney(Math.abs(diff * quantity), lineCurrency)} on this delivery` : ""}.
               </p>
-            ) : null}
-          </div>
-        );
-      })}
+              <div className="mt-3 grid gap-2">
+                <ChoiceButton active={draft.priceDecision === "accepted"} title={`Accept ${formatMoney(invoicePrice, lineCurrency)}`}
+                  detail="Use the new price from now on for this vendor." onClick={() => updateDraft(line.id, { priceDecision: "accepted" })} />
+                <ChoiceButton active={draft.priceDecision === "keep_old"} title={`Keep ${formatMoney(orderPrice, lineCurrency)}`}
+                  detail="Mark the price as disputed and check it with the vendor." onClick={() => updateDraft(line.id, { priceDecision: "keep_old" })} />
+              </div>
+            </ResolveCard>
+          );
+        }
 
-      {issueLines.filter((line) => line.mismatch_reasons.includes("PRICE_MISMATCH")).map((line) => {
-        const draft = resolutionDrafts[line.id] ?? buildReceiveResolutionDraft(line);
-        const oldPrice = nullableNumber(line.po_unit_price) ?? 0;
-        const invoicePrice = nullableNumber(line.unit_price) ?? 0;
-        const diff = invoicePrice - oldPrice;
-        const pct = oldPrice ? (diff / oldPrice) * 100 : 0;
+        const summary = invoice.validation_summary ?? {};
+        const net = invoice.subtotal ?? (summary.invoice_net_total as string | undefined);
+        const tax = invoice.tax_total ?? (summary.stated_tax_total as string | undefined);
+        const gross = invoice.grand_total ?? (summary.invoice_gross_total as string | undefined);
+        const details = Array.isArray(summary.total_issue_details) ? (summary.total_issue_details as Array<Record<string, unknown>>) : [];
         return (
-          <div className="rounded-2xl border border-blue-200 bg-blue-50 p-4" key={`price-${line.id}`}>
-            <h5 className="text-base font-extrabold text-blue-950">Price change found</h5>
-            <div className="mt-3 grid gap-2 text-sm font-bold text-blue-900 sm:grid-cols-4">
-              <span>Product: {line.matched_product_name || line.invoice_product_name}</span>
-              <span>System/PO price: {formatMoney(oldPrice, line.currency)}</span>
-              <span>Invoice price: {formatMoney(invoicePrice, line.currency)}</span>
-              <span>Change: {diff >= 0 ? "+" : ""}{formatMoney(diff, line.currency)} ({pct >= 0 ? "+" : ""}{pct.toFixed(1)}%)</span>
-            </div>
-            <p className="mt-3 text-sm font-semibold text-blue-800">
-              The invoice price is different from the current system price. Do you want to accept the new price?
-            </p>
-            <div className="mt-4 flex flex-wrap gap-2">
-              <DecisionButton active={draft.priceDecision === "accepted"} onClick={() => updateDraft(line.id, { priceDecision: "accepted" })}>
-                Accept new price and update system
-              </DecisionButton>
-              <DecisionButton active={draft.priceDecision === "keep_old"} onClick={() => updateDraft(line.id, { priceDecision: "keep_old" })}>
-                Keep old price and mark disputed
-              </DecisionButton>
-            </div>
-          </div>
+          <ResolveCard key={issue.key} number={number} decided={decided} title="Check the invoice totals"
+            subtitle="The amounts on the invoice don't add up the way we expected.">
+            <dl className="grid gap-2 rounded-xl border border-gray-200 bg-gray-50 p-4 text-sm sm:grid-cols-3">
+              <div><dt className="font-bold text-gray-500">Net amount</dt><dd className="text-lg font-extrabold text-gray-950">{net ? formatMoney(net, currency) : "Not read"}</dd></div>
+              <div><dt className="font-bold text-gray-500">VAT</dt><dd className="text-lg font-extrabold text-gray-950">{tax ? formatMoney(tax, currency) : "Not read"}</dd></div>
+              <div><dt className="font-bold text-gray-500">Invoice total</dt><dd className="text-lg font-extrabold text-gray-950">{gross ? formatMoney(gross, currency) : "Not read"}</dd></div>
+            </dl>
+            {details.length ? (
+              <ul className="mt-3 space-y-1 text-sm font-semibold text-gray-700">
+                {details.map((detail, detailIndex) => (
+                  <li key={detailIndex}>
+                    {detail.type === "NET_TOTAL_MISMATCH"
+                      ? `The product lines add up to ${formatMoney(String(detail.line_total_sum ?? 0), currency)}, but the invoice says net ${formatMoney(String(detail.invoice_net_total ?? 0), currency)}.`
+                      : detail.type === "GROSS_TOTAL_MISMATCH"
+                        ? `Net plus VAT is ${formatMoney(String(detail.expected_gross_total ?? 0), currency)}, but the invoice total says ${formatMoney(String(detail.invoice_gross_total ?? 0), currency)}.`
+                        : String(detail.message ?? "")}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            <label className="mt-4 flex items-center gap-2 text-sm font-extrabold text-gray-900">
+              <input checked={totalMismatchReviewed} type="checkbox" onChange={(event) => setTotalMismatchReviewed(event.target.checked)} />
+              I checked the totals with the paper invoice
+            </label>
+          </ResolveCard>
         );
       })}
 
-      {Number(invoice.validation_summary?.total_mismatches ?? 0) > 0 || issueLines.some((line) => line.mismatch_reasons.includes("LINE_TOTAL_MISMATCH")) ? (
-        <div className="rounded-2xl border border-purple-200 bg-purple-50 p-4">
-          <h5 className="text-base font-extrabold text-purple-950">Total or tax difference found</h5>
-          <p className="mt-1 text-sm font-semibold text-purple-800">
-            Invoice total: {invoice.grand_total ? formatMoney(invoice.grand_total, invoice.currency) : "Not read"} · Subtotal: {invoice.subtotal ? formatMoney(invoice.subtotal, invoice.currency) : "Not read"} · Tax: {invoice.tax_total ? formatMoney(invoice.tax_total, invoice.currency) : "Not read"}
-          </p>
-          <label className="mt-3 inline-flex items-center gap-2 text-sm font-bold text-purple-900">
-            <input checked={totalMismatchReviewed} type="checkbox" onChange={(event) => setTotalMismatchReviewed(event.target.checked)} />
-            Mark total difference reviewed
-          </label>
-        </div>
-      ) : null}
-
-      {!receiveResolutionComplete(invoice, resolutionDrafts, totalMismatchReviewed) ? (
-        <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm font-extrabold text-red-800">
-          Please resolve all product, quantity, and price decisions before continuing.
-        </div>
-      ) : null}
-      <button className="text-sm font-bold text-gray-500 underline" type="button" onClick={onOpenTechnicalEditor}>
+      <button className="text-xs font-bold text-gray-400 underline" type="button" onClick={onOpenTechnicalEditor}>
         Open detailed resolution table
       </button>
     </div>
+  );
+}
+
+
+function ResolveCard({
+  children,
+  decided,
+  number,
+  subtitle,
+  title,
+}: {
+  children: ReactNode;
+  decided: boolean;
+  number: number;
+  subtitle: string;
+  title: string;
+}) {
+  return (
+    <section className={["rounded-2xl border bg-white p-5 shadow-sm", decided ? "border-emerald-200" : "border-amber-300"].join(" ")}>
+      <div className="flex items-start gap-3">
+        <span
+          className={[
+            "flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-extrabold",
+            decided ? "bg-emerald-600 text-white" : "bg-amber-100 text-amber-900",
+          ].join(" ")}
+        >
+          {decided ? <Check className="h-4 w-4" /> : number}
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h5 className="text-base font-extrabold text-gray-950">{title}</h5>
+            <span className={["rounded-full px-2.5 py-0.5 text-xs font-extrabold", decided ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-800"].join(" ")}>
+              {decided ? "Decided" : "Needs your decision"}
+            </span>
+          </div>
+          <p className="mt-0.5 text-sm font-semibold text-gray-600">{subtitle}</p>
+          <div className="mt-4">{children}</div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+
+function CompareRow({ left, right }: { left: ReactNode; right: ReactNode }) {
+  return (
+    <div className="grid gap-3 sm:grid-cols-2">
+      <div className="rounded-xl border border-gray-200 bg-gray-50 p-4">
+        <p className="mb-2 text-xs font-extrabold uppercase tracking-[0.08em] text-gray-500">On the invoice</p>
+        {left}
+      </div>
+      <div className="rounded-xl border border-gray-200 bg-gray-50 p-4">
+        <p className="mb-2 text-xs font-extrabold uppercase tracking-[0.08em] text-gray-500">What we ordered</p>
+        {right}
+      </div>
+    </div>
+  );
+}
+
+
+function ChoiceButton({
+  active,
+  detail,
+  disabled = false,
+  onClick,
+  title,
+}: {
+  active: boolean;
+  detail: string;
+  disabled?: boolean;
+  onClick: () => void;
+  title: string;
+}) {
+  return (
+    <button
+      aria-pressed={active}
+      className={[
+        "flex w-full items-start gap-3 rounded-xl border px-4 py-3 text-left transition disabled:cursor-not-allowed disabled:opacity-50",
+        active ? "border-[#C0392B] bg-[#C0392B]/5" : "border-gray-200 bg-white hover:border-[#C0392B]/40",
+      ].join(" ")}
+      disabled={disabled}
+      type="button"
+      onClick={onClick}
+    >
+      <span
+        className={[
+          "mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2",
+          active ? "border-[#C0392B] bg-[#C0392B]" : "border-gray-300 bg-white",
+        ].join(" ")}
+      >
+        {active ? <span className="h-2 w-2 rounded-full bg-white" /> : null}
+      </span>
+      <span>
+        <span className="block text-sm font-extrabold text-gray-950">{title}</span>
+        <span className="mt-0.5 block text-sm font-semibold text-gray-600">{detail}</span>
+      </span>
+    </button>
   );
 }
 
@@ -2466,6 +2830,11 @@ function buildReceiveResolutionDraft(line: WarehouseVendorInvoice["lines"][numbe
   const effective = nullableNumber(resolution.effective_received_quantity) ?? (missingFromInvoice ? 0 : nullableNumber(line.quantity) ?? nullableNumber(line.po_quantity));
   return {
     purchaseOrderItemId: String(resolution.mapped_purchase_order_item_id ?? line.purchase_order_item_id ?? ""),
+    productDecision: resolution.mapped_purchase_order_item_id
+      ? "same"
+      : resolution.product_decision === "NOT_ORDERED"
+        ? "not_ordered"
+        : "",
     saveAlias: Boolean(resolution.alias_saved),
     quantityDecision: String(resolution.quantity_decision ?? ""),
     effectiveReceivedQuantity: effective,
@@ -2477,39 +2846,13 @@ function buildReceiveResolutionDraft(line: WarehouseVendorInvoice["lines"][numbe
 
 function receiveResolutionComplete(
   invoice: WarehouseVendorInvoice,
+  po: WarehouseVendorPO,
   drafts: Record<string, ReceiveResolutionDraft>,
   totalReviewed: boolean,
 ) {
   // Nothing read from the invoice is never a match: there is nothing to compare.
   if (!invoice.lines.length) return false;
-  for (const line of invoice.lines) {
-    const reasons = line.mismatch_reasons ?? [];
-    const draft = drafts[line.id] ?? buildReceiveResolutionDraft(line);
-    const missingFromInvoice = line.invoice_product_name === "Missing from invoice";
-    const replacedByPendingMapping = missingFromInvoice && Object.entries(drafts).some(
-      ([otherLineId, otherDraft]) =>
-        otherLineId !== line.id &&
-        Boolean(line.purchase_order_item_id) &&
-        otherDraft.purchaseOrderItemId === line.purchase_order_item_id,
-    );
-    if (replacedByPendingMapping) continue;
-    if (reasons.includes("PRODUCT_MISMATCH") && !missingFromInvoice && !draft.purchaseOrderItemId) {
-      return false;
-    }
-    if (reasons.includes("QUANTITY_MISMATCH") || missingFromInvoice) {
-      if (!draft.quantityDecision) return false;
-      if (draft.effectiveReceivedQuantity === null || draft.effectiveReceivedQuantity < 0) return false;
-      if (!["use_po_quantity", "use_invoice_quantity", "custom_quantity"].includes(draft.quantityDecision)) return false;
-    }
-    if (reasons.includes("PRICE_MISMATCH") && !["accepted", "keep_old"].includes(draft.priceDecision)) {
-      return false;
-    }
-    if (reasons.includes("LINE_TOTAL_MISMATCH") && !draft.totalReviewed && !totalReviewed) {
-      return false;
-    }
-  }
-  const summaryTotalIssues = Number(invoice.validation_summary?.total_mismatches ?? 0);
-  return summaryTotalIssues === 0 || totalReviewed || Object.values(drafts).some((draft) => draft.totalReviewed);
+  return buildResolveIssues(invoice, po, drafts).every((issue) => isResolveIssueDecided(issue, drafts, totalReviewed));
 }
 
 

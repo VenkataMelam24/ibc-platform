@@ -784,6 +784,7 @@ export type WarehouseVendorInvoiceLineResolution = {
   invoice_line_id: string;
   purchase_order_item_id?: string | null;
   save_alias?: boolean;
+  product_decision?: "not_ordered" | null;
   quantity_decision?: string | null;
   effective_received_quantity?: number | string | null;
   shortage_quantity?: number | string | null;

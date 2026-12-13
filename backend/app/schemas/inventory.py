@@ -922,6 +922,8 @@ class WarehouseVendorInvoiceLineResolution(BaseModel):
     invoice_line_id: UUID
     purchase_order_item_id: UUID | None = None
     save_alias: bool = False
+    # "not_ordered": the invoice line is a product we did not order; it is not received.
+    product_decision: str | None = None
     quantity_decision: str | None = None
     effective_received_quantity: Decimal | None = Field(default=None, ge=0)
     shortage_quantity: Decimal | None = Field(default=None, ge=0)

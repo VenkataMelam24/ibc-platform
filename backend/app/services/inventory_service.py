@@ -2633,13 +2633,19 @@ def _resolve_vendor_invoice_logic(
                     detail="Invoice lines can only be mapped to products on this PO.",
                 )
             line.purchase_order_item_id = po_item.id
+            # Set the relationship too, so the quantity and price decisions in this same
+            # resolution (and the status recalculation) compare against the mapped item.
+            line.purchase_order_item = po_item
             line.warehouse_product_id = po_item.warehouse_product_id
             line.matched_product_name = po_item.display_name_snapshot or po_item.product_name_snapshot
             manual_resolution["mapped_purchase_order_item_id"] = str(po_item.id)
+            manual_resolution.pop("product_decision", None)
             _remove_replaced_missing_invoice_line(invoice, line, po_item.id)
             if resolution.save_alias:
                 _maybe_create_invoice_alias(db, po_item.warehouse_product, line.invoice_product_name, actor_user)
                 manual_resolution["alias_saved"] = True
+        elif (resolution.product_decision or "").lower() == "not_ordered" and line.purchase_order_item_id is None:
+            manual_resolution["product_decision"] = "NOT_ORDERED"
         if resolution.quantity_decision:
             manual_resolution["quantity_decision"] = resolution.quantity_decision
         effective_received_quantity = resolution.effective_received_quantity
@@ -8422,6 +8428,13 @@ def _item_field(item_object: dict, *names: str) -> object:
 
 
 def _extract_invoice_data(filename: str, content_type: str | None, content: bytes) -> dict:
+    if (settings.INVOICE_EXTRACTION or "").strip().lower() == "claude":
+        from app.services.invoice_claude import InvoiceClaudeUnavailable, extract_invoice_with_claude
+
+        try:
+            return extract_invoice_with_claude(filename, content_type, content, _normalize_invoice_name)
+        except InvoiceClaudeUnavailable as exc:
+            logger.warning("Claude could not read invoice %s (%s); falling back to OCR", filename, exc)
     ocr_provider = (settings.OCR_PROVIDER or "mindee").strip().lower()
     logger.info(
         "Invoice OCR selected provider=%s filename=%s size_bytes=%s content_type=%s",
@@ -10147,7 +10160,7 @@ def _recalculate_invoice_line_status(line: WarehouseVendorInvoiceLine) -> None:
                 reasons.append("LINE_TOTAL_MISMATCH")
 
     resolution = line.manual_resolution or {}
-    if "mapped_purchase_order_item_id" in resolution and "PRODUCT_MISMATCH" in reasons:
+    if ("mapped_purchase_order_item_id" in resolution or resolution.get("product_decision") == "NOT_ORDERED") and "PRODUCT_MISMATCH" in reasons:
         reasons.remove("PRODUCT_MISMATCH")
     if resolution.get("quantity_decision") in {
         "use_po_quantity",
